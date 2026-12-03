@@ -11,6 +11,7 @@ import {
     type Control,
 } from './protocol';
 import type { ItemKind, ItemMeta, TransferItem } from './types';
+import { safeFileName, safeRelPath } from './safePath';
 
 /** Abstract bidirectional channel — a real RTCDataChannel adapter or a test fake. */
 export interface Channel {
@@ -157,7 +158,8 @@ export class TransferEngine {
                 sent: 0,
                 acked: 0,
                 eofSent: false,
-                done: meta.size === 0,
+                // An empty file has no bytes to pump but still waits for the receiver's 'got'.
+                done: false,
                 canceled: false,
             };
             if (meta.size === 0) item.status = 'active';
@@ -230,6 +232,8 @@ export class TransferEngine {
                 const end = Math.min(s.meta.size, start + this.chunkSize());
                 const data = await s.source.slice(start, end);
                 if (gen !== this.gen || this.channel !== channel) break;
+                // Canceled (by either side) while the chunk was being read: send nothing more of it.
+                if (s.canceled) continue;
                 channel.send(encodeChunk(s.meta.i, start, data));
                 s.sent = end;
                 s.item.status = 'active';
@@ -348,8 +352,15 @@ export class TransferEngine {
         }
     }
 
-    private async ensureRecv(meta: ItemMeta): Promise<void> {
-        if (this.recvByIndex.has(meta.i)) return;
+    private async ensureRecv(announced: ItemMeta): Promise<void> {
+        if (this.recvByIndex.has(announced.i)) return;
+        // The peer names its files: the name and path are made safe here, once, before anything stores,
+        // shows, writes or zips them (no climbing out of the receiver's folder, no control characters).
+        const meta: ItemMeta = {
+            ...announced,
+            name: safeFileName(announced.name),
+            ...(announced.relPath !== undefined ? { relPath: safeRelPath(announced.relPath) } : {}),
+        };
         const item: TransferItem = {
             ...meta,
             dir: 'recv',
@@ -392,7 +403,8 @@ export class TransferEngine {
         const item: TransferItem = {
             i,
             id,
-            name,
+            // Peer-named, like a file: the name it saves under stays one plain name.
+            name: safeFileName(name),
             size,
             mime: 'text/plain',
             kind: 'text',
@@ -479,7 +491,12 @@ export class TransferEngine {
     clearFinished(): void {
         const drop = new Set<string>();
         for (const it of this.order) {
-            if (it.status === 'done' || it.status === 'completed' || it.status === 'canceled' || it.status === 'failed') {
+            if (
+                it.status === 'done' ||
+                it.status === 'completed' ||
+                it.status === 'canceled' ||
+                it.status === 'failed'
+            ) {
                 drop.add(it.id);
             }
         }

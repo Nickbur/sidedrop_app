@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-    CHUNK_HEADER_BYTES,
-    decodeChunk,
-    encodeChunk,
-    encodeControl,
-    parseControl,
-} from './protocol';
+import { CHUNK_HEADER_BYTES, decodeChunk, encodeChunk, encodeControl, parseControl } from './protocol';
 
 describe('chunk frame codec', () => {
     it('round-trips index, offset and payload', () => {
@@ -48,5 +42,8 @@ describe('control message codec', () => {
         expect(parseControl('not json')).toBeNull();
         expect(parseControl(JSON.stringify({ t: 'evil' }))).toBeNull();
         expect(parseControl(JSON.stringify({ nope: 1 }))).toBeNull();
+        expect(parseControl('null')).toBeNull();
+        expect(parseControl('42')).toBeNull();
+        expect(parseControl(JSON.stringify({ t: 7 }))).toBeNull();
     });
 });

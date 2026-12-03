@@ -1,5 +1,6 @@
 node_modules
 dist
+coverage
 .env
 .DS_Store
 *.local
@@ -9,3 +10,8 @@ package-lock.json
 localhost-key.pem
 localhost.pem
 mkcert.exe
+
+# Editor: only the shared settings are versioned
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
