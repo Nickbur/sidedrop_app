@@ -1,0 +1,15 @@
+# Cloudflare Pages response headers for sidedrop.burakov.net (a static SPA — no server runtime).
+# What the page may load: its bundle; Golos Text from Google Fonts; the burakov API's signaling WebSocket (pairing —
+# the files themselves go browser to browser over WebRTC); zip packing in the workers fflate starts from blob: URLs;
+# received files handed over as blob: URLs. Styles come from the bundle's CSS; only `style="…"` attributes stay inline.
+# Room links carry the room in the path, so no Referer leaves the page.
+# src/securityHeaders.test.ts pins the API origin to env/env.prod and every inline script of index.html to a hash.
+
+/*
+    Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' wss://api.burakov.net; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; upgrade-insecure-requests
+    Permissions-Policy: accelerometer=(), bluetooth=(), browsing-topics=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()
+    Cross-Origin-Opener-Policy: same-origin
+    Referrer-Policy: no-referrer
+    Strict-Transport-Security: max-age=31536000; includeSubDomains
+    X-Content-Type-Options: nosniff
+    X-Frame-Options: DENY
