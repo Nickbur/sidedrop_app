@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
@@ -133,5 +133,32 @@ describe('the other headers', () => {
         expect(header('Cross-Origin-Opener-Policy')).toBe('same-origin');
         expect(header('Permissions-Policy')).toContain('camera=()');
         expect(header('Permissions-Policy')).not.toContain('(self)');
+    });
+});
+
+describe('caching', () => {
+    it("keeps the build's hashed files for a year, immutable", () => {
+        expect(/^\/assets\/\*\n {4}Cache-Control: (.+)$/m.exec(headers)?.[1]).toBe(
+            'public, max-age=31536000, immutable',
+        );
+    });
+
+    it("keeps /assets/ to the build's own output, so that cache never pins a stale file", () => {
+        // The hashed files, and the 404 page src/build/pagesHeaders.ts adds there. Vite copies public/ as it is, names
+        // and all: a file under public/assets/ would keep its name when its content changes, and browsers would go on
+        // using the old one for a year.
+        expect(existsSync(join(process.cwd(), 'public', 'assets'))).toBe(false);
+        // …and the hashed output stays where the rule looks for it.
+        expect(viteConfig.build?.assetsDir ?? 'assets').toBe('assets');
+    });
+
+    it('answers a missing file under /assets/ with a 404, never with the app under that cache', () => {
+        // The build vite.config.ts runs adds a 404 page there (src/build/pagesHeaders.ts): Pages then answers a missing
+        // chunk with it instead of falling back to index.html.
+        const plugin = (viteConfig.plugins ?? []).flat().find((p) => (p as Plugin).name === 'pages-headers') as
+            Plugin | undefined;
+        const emitFile = vi.fn();
+        (plugin?.generateBundle as unknown as (this: { emitFile: typeof emitFile }) => void).call({ emitFile });
+        expect(emitFile).toHaveBeenCalledWith(expect.objectContaining({ fileName: 'assets/404.html' }));
     });
 });

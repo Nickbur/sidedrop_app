@@ -15,3 +15,9 @@
     Strict-Transport-Security: max-age=31536000; includeSubDomains
     X-Content-Type-Options: nosniff
     X-Frame-Options: DENY
+
+# The build's own files carry a content hash in their name, so a name never changes meaning: the browser keeps them
+# for a year without asking again. Only the build writes to assets/ (public/ has none): its hashed files, and a 404 page
+# so a file missing there gets a 404 rather than the app under this cache (src/build/pagesHeaders.ts).
+/assets/*
+    Cache-Control: public, max-age=31536000, immutable

@@ -1,9 +1,9 @@
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedConfig } from 'vite';
-import { cspValues, fillHeaders, pagesHeaders } from './pagesHeaders';
+import { cspValues, fillHeaders, HASHED_NOT_FOUND, pagesHeaders } from './pagesHeaders';
 
 describe('cspValues — the placeholders', () => {
     it('takes the origin of the API, its WebSocket twin and the Sentry host without the key', () => {
@@ -97,5 +97,22 @@ describe('pagesHeaders — the Vite plugin', () => {
     it('names the default API in a build that sets none, like the bundle it ships with', () => {
         const file = build({}, 'connect-src ${CSP_API_WS_ORIGIN}');
         expect(readFileSync(file, 'utf8')).toBe('connect-src ws://localhost:3000');
+    });
+
+    it('adds a 404 page to the hashed output, so Pages answers a missing chunk with 404, not the app', () => {
+        const plugin = pagesHeaders({ defaultApiUrl: 'http://localhost:3000' });
+        const emitFile = vi.fn();
+        (plugin.generateBundle as unknown as (this: { emitFile: typeof emitFile }) => void).call({ emitFile });
+        expect(emitFile).toHaveBeenCalledExactlyOnceWith({
+            type: 'asset',
+            fileName: 'assets/404.html',
+            source: HASHED_NOT_FOUND,
+        });
+    });
+
+    it('keeps that page bare: a doctype, a charset and a title — no script, nothing to load', () => {
+        expect(HASHED_NOT_FOUND).toMatch(/^<!doctype html>\n<meta charset="utf-8" \/>\n/);
+        expect(HASHED_NOT_FOUND).toContain('<title>Not found</title>');
+        expect(HASHED_NOT_FOUND).not.toMatch(/<script|<link|src=/);
     });
 });

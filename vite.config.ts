@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
+import { cssOutputCheck } from './src/build/cssOutput.ts';
 import { pagesHeaders } from './src/build/pagesHeaders.ts';
 
 /**
@@ -15,6 +16,8 @@ export default defineConfig({
     // default asset handling.
     // pagesHeaders puts the signaling origin of this build into the CSP of the copied public/_headers.
     plugins: [
+        // Fails the build when the minified CSS lost a standard `backdrop-filter` (src/build/cssOutput.ts).
+        cssOutputCheck(),
         vue(process.env.VITEST ? { template: { transformAssetUrls: { includeAbsolute: false } } } : {}),
         pagesHeaders({ defaultApiUrl: 'http://localhost:3000' }),
     ],
