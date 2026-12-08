@@ -51,7 +51,18 @@ export function fillHeaders(template: string, values: Record<string, string>): s
 }
 
 /**
- * Fills `${outDir}/_headers` once the build has written it (Vite copies `public/` before the bundle is closed).
+ * `assets/404.html`, which the plugin adds to the build next to Vite's hashed output. Cloudflare Pages answers a
+ * missing file with the closest `404.html` up the directory tree and, when there is none, with the app's `index.html`
+ * (status 200 — the SPA fallback). Under `/assets/*` that fallback would carry the year-long cache `public/_headers`
+ * gives the hashed files: a tab from before a deploy asking for a chunk that is gone would keep HTML under the chunk's
+ * name, and a rollback that brings the chunk back would still get it. With this page the answer is a 404, which Pages
+ * sends `no-store`; every other unknown path still falls back to `index.html`, so the app's routes keep working.
+ */
+export const HASHED_NOT_FOUND = '<!doctype html>\n<meta charset="utf-8" />\n<title>Not found</title>\n';
+
+/**
+ * Fills `${outDir}/_headers` once the build has written it (Vite copies `public/` before the bundle is closed), and
+ * adds the 404 page of the hashed output (`assets/404.html`, HASHED_NOT_FOUND).
  * `defaultApiUrl` is the API the app falls back to when VITE_API_URL is unset (src/api.ts).
  */
 export function pagesHeaders({ defaultApiUrl }: { defaultApiUrl: string }): Plugin {
@@ -63,6 +74,9 @@ export function pagesHeaders({ defaultApiUrl }: { defaultApiUrl: string }): Plug
         configResolved(config) {
             outDir = resolve(config.root, config.build.outDir);
             env = config.env as Env;
+        },
+        generateBundle() {
+            this.emitFile({ type: 'asset', fileName: 'assets/404.html', source: HASHED_NOT_FOUND });
         },
         closeBundle() {
             const file = resolve(outDir, '_headers');
