@@ -23,8 +23,7 @@ export default defineConfig(
         files: ['**/*.{ts,mts,cts,vue}'],
         languageOptions: {
             parserOptions: {
-                // No tsconfig.node.json here: the root vite config gets the default project.
-                projectService: { allowDefaultProject: ['vite.config.ts'] },
+                projectService: true,
                 tsconfigRootDir: import.meta.dirname,
                 extraFileExtensions: ['.vue'],
             },

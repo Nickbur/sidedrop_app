@@ -1,7 +1,8 @@
 # Generated / vendored — never formatted (Prettier also skips everything in .gitignore)
 node_modules/
 dist/
-build/
+# Only a build output at the root — src/build/ is source.
+/build/
 .astro/
 android/
 ios/
