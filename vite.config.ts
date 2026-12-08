@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
+import { pagesHeaders } from './src/build/pagesHeaders.ts';
 
 /**
  * Sidedrop front-end dev server on :8103 — an origin burakov_api's CORS allows.
@@ -12,7 +13,11 @@ export default defineConfig({
     // runner as root-relative ids, which it cannot load on Windows (no drive letter) — so the same
     // test would pass on macOS / Linux and fail on Windows. Builds and the dev server keep the
     // default asset handling.
-    plugins: [vue(process.env.VITEST ? { template: { transformAssetUrls: { includeAbsolute: false } } } : {})],
+    // pagesHeaders puts the signaling origin of this build into the CSP of the copied public/_headers.
+    plugins: [
+        vue(process.env.VITEST ? { template: { transformAssetUrls: { includeAbsolute: false } } } : {}),
+        pagesHeaders({ defaultApiUrl: 'http://localhost:3000' }),
+    ],
     server: {
         port: 8103,
         strictPort: true,

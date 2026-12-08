@@ -195,6 +195,7 @@ describe('saveAll', () => {
             'album/a.txt': 'A',
             'b.txt': 'B',
         });
+        // Stored, not compressed: compressing would start fflate's blob: worker, which public/_headers forbids.
         expect(vi.mocked(fflate.zip).mock.calls[0]?.[1]).toEqual({ level: 0 });
         expect(files.map((f) => f.cleanups)).toEqual([1, 1]);
     });
