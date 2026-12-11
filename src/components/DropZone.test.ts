@@ -10,7 +10,7 @@ import { button, hasButton, render } from '../test/render';
 
 /**
  * Where files leave this device: drop them, pick files or a folder, or type
- * text. Everything starts sending at once — so nothing may be sent before the
+ * text. Everything starts sending at once, so nothing may be sent before the
  * other device is connected, and a picked folder must keep its paths.
  */
 
@@ -51,7 +51,7 @@ async function choose(input: HTMLInputElement, files: File[]): Promise<void> {
     await flushPromises();
 }
 
-describe('DropZone — before the other device connects', () => {
+describe('DropZone: before the other device connects', () => {
     it('says to connect first and offers no way to send', async () => {
         const { wrapper, session } = await dropZone(false);
 
@@ -70,7 +70,7 @@ describe('DropZone — before the other device connects', () => {
     });
 });
 
-describe('DropZone — dropping', () => {
+describe('DropZone: dropping', () => {
     it('highlights while something is dragged over, and sends what is dropped', async () => {
         const { wrapper, session } = await dropZone(true);
         const zone = wrapper.find('.drop');
@@ -92,6 +92,38 @@ describe('DropZone — dropping', () => {
         ]);
     });
 
+    it('stays highlighted while the drag moves over what is inside the zone', async () => {
+        const { wrapper } = await dropZone(true);
+        const zone = wrapper.find('.drop');
+        await zone.trigger('dragover');
+
+        await zone.trigger('dragleave', { relatedTarget: wrapper.find('.drop-title').element });
+
+        expect(zone.classes()).toContain('over');
+    });
+
+    it('says so when a dropped folder cannot be read, and clears that on the next drop', async () => {
+        const { wrapper, session } = await dropZone(true);
+        const entry = {
+            isFile: true,
+            isDirectory: false,
+            name: 'locked.bin',
+            file: (_ok: unknown, fail: (error: Error) => void) => fail(new Error('NotReadableError')),
+        };
+        const event = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', {
+            value: { items: [{ kind: 'file', webkitGetAsEntry: () => entry }], files: [] },
+        });
+
+        wrapper.find('.drop').element.dispatchEvent(event);
+        await flushPromises();
+        expect(wrapper.find('[role="alert"]').text()).toBe(t('drop.readFailed'));
+        expect(session.sendFiles).not.toHaveBeenCalled();
+
+        await dropFiles(wrapper.find('.drop').element, [textFile('a.txt')]);
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    });
+
     it('sends nothing for a drop without files', async () => {
         const { wrapper, session } = await dropZone(true);
         await dropFiles(wrapper.find('.drop').element, []);
@@ -100,7 +132,7 @@ describe('DropZone — dropping', () => {
     });
 });
 
-describe('DropZone — picking', () => {
+describe('DropZone: picking', () => {
     it('opens the file dialog from the zone or the button, and the folder dialog from its button', async () => {
         const { wrapper } = await dropZone(true);
         const [filesInput, folderInput] = wrapper.findAll('input[type="file"]').map((w) => w.element);
@@ -132,7 +164,7 @@ describe('DropZone — picking', () => {
     });
 });
 
-describe('DropZone — sending text', () => {
+describe('DropZone: sending text', () => {
     it('sends the typed text trimmed and closes the box', async () => {
         const { wrapper, session } = await dropZone(true);
         await button(wrapper, t('drop.text')).trigger('click');

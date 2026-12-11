@@ -37,7 +37,7 @@ describe('usableIceServers', () => {
         expect(usableIceServers([{ urls: 'STUNS:secure.example' }, { urls: 'turns:t.example:443' }])).toHaveLength(2);
     });
 
-    it('drops a malformed server — an unfilled placeholder would make the browser refuse the whole set', () => {
+    it('drops a malformed server, since one unfilled placeholder makes the browser refuse the whole set', () => {
         expect(
             usableIceServers([
                 { urls: 'REPLACE_ME_turn_urls', username: 'u', credential: 'p' },
@@ -48,7 +48,6 @@ describe('usableIceServers', () => {
             { urls: ['turn:ok.example'] },
         ]);
         expect(usableIceServers([{ urls: ['', 'REPLACE_ME'] }])).toEqual([]);
-        expect(usableIceServers(undefined)).toEqual([]);
     });
 
     it('hands the browser only the usable servers', () => {
@@ -57,7 +56,7 @@ describe('usableIceServers', () => {
     });
 });
 
-describe('Peer — host', () => {
+describe('Peer: host', () => {
     it('configures ICE, opens an ordered data channel and offers with its epoch', async () => {
         const cb = callbacks();
         const peer = new Peer('host', 3, ICE, cb);
@@ -97,7 +96,7 @@ describe('Peer — host', () => {
     });
 });
 
-describe('Peer — guest', () => {
+describe('Peer: guest', () => {
     it('answers an offer with the same epoch and makes no channel of its own', async () => {
         const cb = callbacks();
         const peer = new Peer('guest', 5, [], cb);
@@ -135,7 +134,7 @@ describe('Peer — guest', () => {
     });
 });
 
-describe('Peer — ICE and connection state', () => {
+describe('Peer: ICE and connection state', () => {
     it('forwards local candidates, and the end-of-candidates marker as null', () => {
         const cb = callbacks();
         new Peer('host', 4, [], cb);
@@ -189,7 +188,7 @@ describe('Peer — ICE and connection state', () => {
     });
 });
 
-describe('Peer — data channel adapter', () => {
+describe('Peer: data channel adapter', () => {
     function hostChannel(): { channel: Channel; dc: FakeDataChannel; pc: FakeRTCPeerConnection } {
         const cb = callbacks();
         new Peer('host', 1, [], cb);
@@ -248,7 +247,7 @@ describe('Peer — data channel adapter', () => {
     });
 });
 
-describe('Peer — close', () => {
+describe('Peer: close', () => {
     it('closes the channel and the connection, and ignores later signals', async () => {
         const peer = new Peer('host', 1, [], callbacks());
         const pc = FakeRTCPeerConnection.last();

@@ -5,16 +5,20 @@ import QRCode from 'qrcode';
 const props = defineProps<{ value: string; size?: number }>();
 const canvas = ref<HTMLCanvasElement | null>(null);
 
+// The passport's ink on paper, the same in both themes so that any camera reads it.
+const INK = '#15202b';
+const PAPER = '#f9fafb';
+
 async function render(): Promise<void> {
     if (!canvas.value || !props.value) return;
     try {
         await QRCode.toCanvas(canvas.value, props.value, {
             width: props.size ?? 208,
-            margin: 1,
-            color: { dark: '#1c1917', light: '#ffffff' },
+            margin: 2,
+            color: { dark: INK, light: PAPER },
         });
     } catch {
-        /* nothing to render */
+        /* the link and the code next to the canvas still pair the devices */
     }
 }
 
@@ -34,9 +38,7 @@ watch(() => props.value, render);
 <style scoped>
 .qr {
     display: block;
-    border-radius: var(--radius);
-    background: #fff;
-    padding: 8px;
-    box-shadow: var(--shadow-sm);
+    border-radius: var(--radius-small);
+    background: var(--qr-paper);
 }
 </style>

@@ -16,7 +16,7 @@ import { sessionState } from './fixtures';
 export class FakeSession {
     static instances: FakeSession[] = [];
 
-    /** The most recently created session — the one the store is currently driving. */
+    /** The newest session, which is the one the store drives. */
     static last(): FakeSession {
         const session = FakeSession.instances.at(-1);
         if (!session) throw new Error('no Session was created');
@@ -48,8 +48,6 @@ export class FakeSession {
     snapshot(): SessionState {
         return { ...this.state };
     }
-
-    // drivers
 
     /** The session reports a new connection state (what `Session.emitState` does). */
     setState(patch: Partial<SessionState>): void {

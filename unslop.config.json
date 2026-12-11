@@ -1,0 +1,16 @@
+{
+    "roots": [
+        "src",
+        "scripts",
+        "README.md",
+        "index.html",
+        "package.json",
+        "vite.config.ts",
+        "eslint.config.mjs",
+        "tsconfig.json"
+    ],
+    "exclude": ["scripts/unslop-check.test.mjs"],
+    "copy": ["src/i18n/en.ts", "src/i18n/ru.ts", "README.md", "index.html"],
+    "allowWords": [],
+    "allowedFonts": []
+}

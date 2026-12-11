@@ -2,7 +2,7 @@ type Handler<T> = (payload: T) => void;
 
 /** Minimal typed event emitter. */
 export class Emitter<Events extends Record<string, unknown>> {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- one map holds every event's handlers, each with its own payload type
     private readonly handlers = new Map<keyof Events, Set<Handler<any>>>();
 
     on<K extends keyof Events>(event: K, handler: Handler<Events[K]>): () => void {

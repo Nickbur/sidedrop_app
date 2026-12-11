@@ -1,4 +1,4 @@
-// ESLint flat config — Vue 3 + TypeScript (type-aware). Formatting is Prettier's job:
+// ESLint flat config: Vue 3 + TypeScript (type-aware). Formatting is Prettier's job:
 // eslint-config-prettier switches off every stylistic rule.
 import { defineConfig, globalIgnores } from 'eslint/config';
 import js from '@eslint/js';
@@ -52,7 +52,7 @@ export default defineConfig(
         rules: {
             // Ionic web components take named slots through the native `slot` attribute.
             'vue/no-deprecated-slot-attribute': 'off',
-            // Routed pages (Login, Settings, …) are never used as tags, so single words are safe.
+            // Routed pages (Login, Settings, ...) are never used as tags, so single words are safe.
             'vue/multi-word-component-names': 'off',
         },
     },
@@ -68,12 +68,28 @@ export default defineConfig(
     {
         // Nothing focused, switched off or left as a placeholder reaches `build`: a known bug is pinned with
         // `it.fails`, not skipped (a conditional `skipIf` for a live, opt-in suite stays allowed).
-        files: ['**/*.test.ts'],
+        files: ['**/*.test.{ts,mjs}'],
         plugins: { vitest },
         rules: {
             'vitest/no-focused-tests': 'error',
             'vitest/no-disabled-tests': 'error',
             'vitest/warn-todo': 'error',
+        },
+    },
+    {
+        // `x as unknown as T` switches the type check off for one value. Tests may cast mocks freely.
+        files: ['src/**/*.{ts,vue}'],
+        ignores: ['src/**/*.test.ts', 'src/test/**'],
+        rules: {
+            'no-restricted-syntax': [
+                'error',
+                {
+                    selector:
+                        "TSAsExpression[expression.type='TSAsExpression'][expression.typeAnnotation.type='TSUnknownKeyword']",
+                    message:
+                        'A double cast through `unknown` hides a type mismatch: fix the types, or keep it with `// eslint-disable-next-line no-restricted-syntax -- <reason>`.',
+                },
+            ],
         },
     },
     prettier,

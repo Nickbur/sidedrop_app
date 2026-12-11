@@ -1,7 +1,7 @@
-# Generated / vendored — never formatted (Prettier also skips everything in .gitignore)
+# Generated / vendored, never formatted (Prettier also skips everything in .gitignore)
 node_modules/
 dist/
-# Only a build output at the root — src/build/ is source.
+# Only a build output at the root: src/build/ is source.
 /build/
 .astro/
 android/
@@ -13,7 +13,7 @@ package-lock.json
 *.min.js
 *.min.css
 
-# Markdown is re-indented separately — Prettier would re-align every table
+# Markdown is re-indented separately: Prettier would re-align every table
 *.md
 *.mdx
 

@@ -4,7 +4,7 @@ import type { Plugin } from 'vite';
  * A check on the CSS the build ships. `vite build` minifies CSS with lightningcss, which drops a standard
  * `backdrop-filter` when a hand-written `-webkit-backdrop-filter` follows it in the same rule. Chrome, Edge, Firefox
  * and Android's WebView read only the standard property, so the blur vanishes from the built app while the dev
- * server — which serves the CSS unminified — still shows it. Write the standard property alone: lightningcss adds the
+ * server, which serves the CSS unminified, still shows it. Write the standard property alone: lightningcss adds the
  * `-webkit-` copy the build targets need (Safari before 18).
  *
  * Runs in vite.config.ts (Node) as well as under Vitest, so it imports nothing from the app.
@@ -12,7 +12,7 @@ import type { Plugin } from 'vite';
 
 /** The rules of a stylesheet that blur a backdrop through `-webkit-backdrop-filter` alone, by their selector. */
 export function prefixedOnlyBackdrops(css: string): string[] {
-    // Both groups always match, if only an empty string: the tuple states what `noUncheckedIndexedAccess` can't see.
+    // Both groups always match, if only an empty string, so every match is a [selector, body] pair.
     return [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)]
         .map((match) => match.slice(1) as [selector: string, body: string])
         .filter(([, body]) => /-webkit-backdrop-filter\s*:/.test(body))
@@ -36,7 +36,7 @@ export function cssOutputCheck(): Plugin {
             if (broken.length) {
                 this.error(
                     'css-output-check: the minified CSS blurs a backdrop with `-webkit-backdrop-filter` only, which ' +
-                        'Chrome, Edge, Firefox and Android ignore — write the standard `backdrop-filter` alone (the ' +
+                        'Chrome, Edge, Firefox and Android ignore: write the standard `backdrop-filter` alone (the ' +
                         `minifier adds the prefix):\n${broken.join('\n')}`,
                 );
             }

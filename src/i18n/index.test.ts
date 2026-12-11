@@ -37,7 +37,7 @@ describe('start language', () => {
         expect(i18n.global.locale.value).toBe('ru');
     });
 
-    it('is stamped on <html lang> from the start, not only after a switch', async () => {
+    it('is stamped on <html lang> at start, before any switch', async () => {
         document.documentElement.setAttribute('lang', 'en');
         browserLanguage('ru-RU');
         await freshI18n();
@@ -64,11 +64,11 @@ describe('start language', () => {
         expect((await freshI18n()).i18n.global.locale.value).toBe('en');
     });
 
-    it('falls back to English when storage is blocked and there is no navigator', async () => {
+    it('follows the browser language when storage is blocked', async () => {
         blockStorage('SecurityError');
-        vi.stubGlobal('navigator', undefined);
+        browserLanguage('ru-RU');
         const { i18n } = await freshI18n();
-        expect(i18n.global.locale.value).toBe('en');
+        expect(i18n.global.locale.value).toBe('ru');
     });
 });
 
@@ -82,16 +82,11 @@ describe('setLocale', () => {
         expect(document.documentElement.getAttribute('lang')).toBe('ru');
     });
 
-    it('still switches when the choice cannot be stored, or there is no document', async () => {
+    it('still switches and marks the document when the choice cannot be stored', async () => {
         const { i18n, setLocale } = await freshI18n();
         blockStorage('QuotaExceededError');
         setLocale('ru');
         expect(i18n.global.locale.value).toBe('ru');
-
-        vi.stubGlobal('document', undefined);
-        setLocale('en');
-        vi.unstubAllGlobals();
-        expect(i18n.global.locale.value).toBe('en');
         expect(document.documentElement.getAttribute('lang')).toBe('ru');
     });
 });

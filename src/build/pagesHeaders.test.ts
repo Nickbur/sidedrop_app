@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedConfig } from 'vite';
 import { cspValues, fillHeaders, HASHED_NOT_FOUND, pagesHeaders } from './pagesHeaders';
 
-describe('cspValues — the placeholders', () => {
+describe('cspValues: the placeholders', () => {
     it('takes the origin of the API, its WebSocket twin and the Sentry host without the key', () => {
         expect(
             cspValues({
@@ -26,7 +26,7 @@ describe('cspValues — the placeholders', () => {
         });
     });
 
-    it("falls back to the app's own default API when the build sets none — never when it sets one", () => {
+    it("falls back to the app's own default API only when the build sets none", () => {
         expect(cspValues({}, 'http://localhost:3000').CSP_API_ORIGIN).toBe('http://localhost:3000');
         expect(cspValues({ VITE_API_URL: 'https://api.burakov.net' }, 'http://localhost:3000').CSP_API_ORIGIN).toBe(
             'https://api.burakov.net',
@@ -61,7 +61,7 @@ describe('fillHeaders', () => {
     });
 });
 
-describe('pagesHeaders — the Vite plugin', () => {
+describe('pagesHeaders: the Vite plugin', () => {
     let dir = '';
     afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -110,7 +110,7 @@ describe('pagesHeaders — the Vite plugin', () => {
         });
     });
 
-    it('keeps that page bare: a doctype, a charset and a title — no script, nothing to load', () => {
+    it('keeps that page bare: a doctype, a charset and a title, with no script and nothing to load', () => {
         expect(HASHED_NOT_FOUND).toMatch(/^<!doctype html>\n<meta charset="utf-8" \/>\n/);
         expect(HASHED_NOT_FOUND).toContain('<title>Not found</title>');
         expect(HASHED_NOT_FOUND).not.toMatch(/<script|<link|src=/);

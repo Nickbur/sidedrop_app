@@ -14,14 +14,22 @@ export interface ItemMeta {
     relPath?: string;
 }
 
+/**
+ * Why a transfer failed. Incoming: no room to store it, the sending device left for good, or some of its
+ * bytes never arrived. Outgoing: the file could not be read.
+ */
+export type TransferFailure = 'storage' | 'sender-left' | 'incomplete' | 'read';
+
 /** A row as tracked in the UI (either direction). */
 export interface TransferItem extends ItemMeta {
     dir: Direction;
     status: TransferStatus;
     transferred: number;
+    /** For a sent file: how much the receiver says it has. */
+    confirmed?: number;
     speed: number;
     eta: number;
-    error?: string;
+    error?: TransferFailure;
     text?: string;
 }
 

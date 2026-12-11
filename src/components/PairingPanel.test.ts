@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
+import { flushPromises } from '@vue/test-utils';
 import PairingPanel from './PairingPanel.vue';
 import QrCanvas from './QrCanvas.vue';
 import { i18n } from '../i18n';
@@ -9,7 +10,7 @@ import { stubClipboard } from '../test/fakes';
 import { button, render } from '../test/render';
 
 /**
- * The pairing card a host shows while waiting: a QR code, the room link and the
+ * The pairing panel shown while waiting: a QR code, the room link and the
  * short code to copy, and a field to join someone else's code instead. Copy
  * feedback must not lie, and a typed code must reach the store trimmed.
  */
@@ -35,7 +36,7 @@ async function hosting(state: { link?: string | null; code?: string | null } = {
 const copyButtons = (wrapper: Awaited<ReturnType<typeof hosting>>['wrapper']) =>
     wrapper.findAll('.copy-row button[type="button"]');
 
-describe('PairingPanel — what it shows', () => {
+describe('PairingPanel: what it shows', () => {
     it('shows the room link, its QR code and the code split for reading aloud', async () => {
         const { wrapper } = await hosting();
 
@@ -45,63 +46,72 @@ describe('PairingPanel — what it shows', () => {
         expect(wrapper.find('.code').text()).toBe('K7Q-2XM');
     });
 
-    it('shows a short code as it is, and no QR or code before the room exists', async () => {
-        const short = await hosting({ code: 'AB' });
-        expect(short.wrapper.find('.code').text()).toBe('AB');
+    it('shows a short code as it is', async () => {
+        const { wrapper } = await hosting({ code: 'AB' });
+        expect(wrapper.find('.code').text()).toBe('AB');
+    });
 
-        const empty = await hosting({ link: null, code: null });
-        expect(empty.wrapper.findComponent(QrCanvas).exists()).toBe(false);
-        expect(empty.wrapper.find('input[readonly]').element).toHaveProperty('value', '');
-        expect(empty.wrapper.find('.code').text()).toBe('');
+    it('holds the place of the QR code, link and code until the room exists, and still takes a code', async () => {
+        const { wrapper } = await hosting({ link: null, code: null });
+
+        expect(wrapper.findComponent(QrCanvas).exists()).toBe(false);
+        expect(wrapper.find('.placeholder--qr').exists()).toBe(true);
+        expect(wrapper.findAll('.placeholder--field')).toHaveLength(2);
+        expect(wrapper.find('input[readonly]').exists()).toBe(false);
+        expect(wrapper.findAll('button').map((b) => b.text())).toEqual([t('pair.join')]);
+        expect(wrapper.find('form input').attributes('placeholder')).toBe(t('pair.enterPlaceholder'));
+    });
+
+    it('names the QR code for screen readers', async () => {
+        const { wrapper } = await hosting();
+        expect(wrapper.find('canvas').attributes()).toMatchObject({ role: 'img', 'aria-label': t('pair.scan') });
     });
 });
 
-describe('PairingPanel — copying', () => {
-    it('copies the link, says so, and goes back to "Copy" after a moment', async () => {
-        vi.useFakeTimers();
+describe('PairingPanel: copying', () => {
+    it('copies the link and says so on that button', async () => {
         const writeText = stubClipboard();
         const { wrapper } = await hosting();
 
-        await copyButtons(wrapper)[0]!.trigger('click');
-        await vi.advanceTimersByTimeAsync(0);
+        await button(wrapper, t('pair.copyLink')).trigger('click');
+        await flushPromises();
+
         expect(writeText).toHaveBeenCalledWith(LINK);
-        expect(copyButtons(wrapper).map((b) => b.text())).toEqual([t('pair.copied'), t('pair.copy')]);
-
-        await vi.advanceTimersByTimeAsync(1600);
-        expect(copyButtons(wrapper).map((b) => b.text())).toEqual([t('pair.copy'), t('pair.copy')]);
+        expect(copyButtons(wrapper).map((b) => b.text())).toEqual([t('pair.copied'), t('pair.copyCode')]);
     });
 
-    it('copies the raw code, and a quick second copy keeps its own "Copied"', async () => {
-        vi.useFakeTimers();
+    it('copies the raw code, without the dash it is shown with', async () => {
         const writeText = stubClipboard();
         const { wrapper } = await hosting();
 
-        await copyButtons(wrapper)[0]!.trigger('click');
-        await vi.advanceTimersByTimeAsync(1000);
-        await copyButtons(wrapper)[1]!.trigger('click');
-        await vi.advanceTimersByTimeAsync(600);
+        await button(wrapper, t('pair.copyCode')).trigger('click');
+        await flushPromises();
 
-        expect(writeText).toHaveBeenLastCalledWith('K7Q2XM');
-        expect(copyButtons(wrapper).map((b) => b.text())).toEqual([t('pair.copy'), t('pair.copied')]);
+        expect(writeText).toHaveBeenCalledWith('K7Q2XM');
+        expect(copyButtons(wrapper).map((b) => b.text())).toEqual([t('pair.copyLink'), t('pair.copied')]);
     });
 
-    it('does not claim success when the clipboard is blocked', async () => {
+    it('says to copy by hand when the clipboard is blocked', async () => {
         stubClipboard('blocked');
         const { wrapper } = await hosting();
-        await copyButtons(wrapper)[0]!.trigger('click');
-        await nextTick();
-        expect(copyButtons(wrapper)[0]!.text()).toBe(t('pair.copy'));
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+
+        await button(wrapper, t('pair.copyLink')).trigger('click');
+        await flushPromises();
+
+        expect(wrapper.find('[role="alert"]').text()).toBe(t('pair.copyFailed'));
+        expect(copyButtons(wrapper)[0]!.text()).toBe(t('pair.copyLink'));
     });
 
-    it('copies nothing before there is a link or code', async () => {
+    it('copies no code while a link has none', async () => {
         const writeText = stubClipboard();
-        const { wrapper } = await hosting({ link: null, code: null });
-        for (const b of copyButtons(wrapper)) await b.trigger('click');
+        const { wrapper } = await hosting({ code: null });
+        await button(wrapper, t('pair.copyCode')).trigger('click');
         expect(writeText).not.toHaveBeenCalled();
     });
 });
 
-describe('PairingPanel — joining by code', () => {
+describe('PairingPanel: joining by code', () => {
     it('joins the typed code, trimmed', async () => {
         const { wrapper } = await hosting();
         await wrapper.find('form input').setValue('  ab12cd ');

@@ -36,18 +36,15 @@ describe('translation bundles', () => {
         }
     });
 
-    it('leave a string empty only where English deliberately does', () => {
-        for (const [key, text] of russian) {
-            expect(text.trim().length === 0, key).toBe((english.get(key) ?? '').trim().length === 0);
+    it('have no empty strings', () => {
+        for (const [key, text] of [...english, ...russian]) {
+            expect(text.trim(), key).not.toBe('');
         }
-        expect([...english].filter(([, text]) => text === '').map(([key]) => key)).toEqual([
-            'table.dir',
-            'table.actions',
-        ]);
     });
 
     it('translate every status a transfer can be in', () => {
-        for (const status of ['queued', 'active', 'paused', 'ready', 'done', 'completed', 'failed', 'canceled']) {
+        const statuses = ['queued', 'active', 'paused', 'ready', 'sent', 'done', 'completed', 'failed', 'canceled'];
+        for (const status of statuses) {
             expect(english.has(`status.${status}`), status).toBe(true);
         }
     });

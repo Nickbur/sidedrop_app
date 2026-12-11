@@ -10,7 +10,7 @@ import QrCanvas from './QrCanvas.vue';
 
 vi.mock('qrcode', () => ({ default: { toCanvas: vi.fn() } }));
 
-// `toCanvas` is overloaded; the component only uses the (canvas, text, options) → Promise form.
+// `toCanvas` is overloaded; the component only uses the (canvas, text, options) form that returns a Promise.
 type ToCanvas = (canvas: HTMLCanvasElement, text: string, options: object) => Promise<void>;
 const toCanvas = vi.mocked(QRCode.toCanvas as unknown as ToCanvas);
 
@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 describe('QrCanvas', () => {
-    it('draws the link onto a 208 px canvas with dark-on-white colours', async () => {
+    it('draws the link onto a 208 px canvas in ink on paper, with a quiet zone', async () => {
         const wrapper = mount(QrCanvas, { props: { value: 'https://sidedrop.test/r/r-1' } });
         await flushPromises();
 
@@ -27,8 +27,8 @@ describe('QrCanvas', () => {
         expect(canvas.attributes()).toMatchObject({ width: '208', height: '208' });
         expect(toCanvas).toHaveBeenCalledWith(canvas.element, 'https://sidedrop.test/r/r-1', {
             width: 208,
-            margin: 1,
-            color: { dark: '#1c1917', light: '#ffffff' },
+            margin: 2,
+            color: { dark: '#15202b', light: '#f9fafb' },
         });
     });
 

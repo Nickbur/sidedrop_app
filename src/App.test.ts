@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import App from './App.vue';
+import LogoMark from './components/LogoMark.vue';
 import { i18n } from './i18n';
 import { useThemeStore } from './stores/theme';
 import { render } from './test/render';
@@ -18,25 +19,26 @@ const switches = async () => {
     return { ...rendered, lang: lang!, theme: theme! };
 };
 
-describe('App — frame', () => {
-    it('shows the brand, the routed page and the footer', async () => {
+describe('App: frame', () => {
+    it('shows the mark and name, the routed page and the footer', async () => {
         const { wrapper } = await switches();
+        expect(wrapper.find('.brand').findComponent(LogoMark).exists()).toBe(true);
         expect(wrapper.find('.brand-name').text()).toBe(t('brand'));
         expect(wrapper.find('.brand').attributes('href')).toBe('/');
         expect(wrapper.find('.blank-route').exists()).toBe(true);
+        expect(wrapper.find('.foot .secure').text()).toBe(t('conn.secure'));
         expect(wrapper.find('.foot-tag').text()).toBe(t('footer.tagline'));
     });
 
-    it('links to the site, source, docs, legal pages and sponsorship in new tabs', async () => {
+    it('links to the site, source, docs and legal pages in new tabs', async () => {
         const { wrapper } = await switches();
         const links = wrapper.findAll('.foot-links a');
         expect(links.map((a) => [a.text(), a.attributes('href')])).toEqual([
             [t('footer.site'), 'https://burakov.net'],
             [t('footer.source'), 'https://github.com/Nickbur/sidedrop_app'],
             [t('footer.docs'), 'https://docs.burakov.net/sidedrop'],
-            [t('footer.privacy'), 'https://burakov.net/projects/sidedrop/privacy'],
-            [t('footer.terms'), 'https://burakov.net/projects/sidedrop/terms'],
-            [t('footer.sponsor'), 'https://github.com/sponsors/Nickbur'],
+            [t('footer.privacy'), 'https://burakov.net/projects/sidedrop/privacy/'],
+            [t('footer.terms'), 'https://burakov.net/projects/sidedrop/terms/'],
         ]);
         expect(links.every((a) => a.attributes('target') === '_blank' && a.attributes('rel') === 'noopener')).toBe(
             true,
@@ -44,11 +46,11 @@ describe('App — frame', () => {
     });
 });
 
-describe('App — switches', () => {
+describe('App: switches', () => {
     it('switches between English and Russian and remembers the choice', async () => {
         const { wrapper, lang } = await switches();
         expect(lang.text()).toBe('RU');
-        expect(lang.attributes('title')).toBe(t('lang.switch'));
+        expect(lang.attributes('aria-label')).toBe(t('lang.switch'));
 
         await lang.trigger('click');
         expect(i18n.global.locale.value).toBe('ru');
@@ -62,14 +64,14 @@ describe('App — switches', () => {
         expect(lang.text()).toBe('RU');
     });
 
-    it('toggles the theme', async () => {
+    it('toggles the theme, with a sun for light and a moon for dark', async () => {
         const { theme } = await switches();
-        expect(theme.text()).toBe('☾');
-        expect(theme.attributes('title')).toBe(t('theme.toggle'));
+        expect(theme.find('.tabler-icon-sun').exists()).toBe(true);
+        expect(theme.attributes('aria-label')).toBe(t('theme.toggle'));
 
         await theme.trigger('click');
-        expect(useThemeStore().theme).toBe('light');
-        expect(theme.text()).toBe('☀');
-        expect(document.documentElement.dataset.theme).toBe('light');
+        expect(useThemeStore().theme).toBe('dark');
+        expect(theme.find('.tabler-icon-moon').exists()).toBe(true);
+        expect(document.documentElement.dataset.theme).toBe('dark');
     });
 });

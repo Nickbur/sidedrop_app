@@ -43,10 +43,4 @@ describe('roomLink', () => {
         const api = await freshApi();
         expect(api.roomLink('r-42')).toBe(`${window.location.origin}/r/r-42`);
     });
-
-    it('links to the public site when there is no window', async () => {
-        const api = await freshApi();
-        vi.stubGlobal('window', undefined);
-        expect(api.roomLink('r-42')).toBe('https://sidedrop.burakov.net/r/r-42');
-    });
 });

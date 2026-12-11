@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { IconUpload } from '@tabler/icons-vue';
 import { useSessionStore } from '../stores/session';
 import { fromDataTransfer, fromFileList } from '../core/fileTree';
 
@@ -8,6 +9,7 @@ const { t } = useI18n();
 const store = useSessionStore();
 
 const dragOver = ref(false);
+const readFailed = ref(false);
 const showText = ref(false);
 const textValue = ref('');
 const filesInput = ref<HTMLInputElement | null>(null);
@@ -16,9 +18,15 @@ const folderInput = ref<HTMLInputElement | null>(null);
 async function onDrop(e: DragEvent): Promise<void> {
     e.preventDefault();
     dragOver.value = false;
+    readFailed.value = false;
     if (!store.canSend || !e.dataTransfer) return;
-    const dropped = await fromDataTransfer(e.dataTransfer);
-    if (dropped.length > 0) store.sendFiles(dropped);
+    try {
+        const dropped = await fromDataTransfer(e.dataTransfer);
+        if (dropped.length > 0) store.sendFiles(dropped);
+    } catch {
+        // A file or folder the browser may not open: say so, or the drop looks ignored.
+        readFailed.value = true;
+    }
 }
 
 function onDragOver(e: DragEvent): void {
@@ -26,8 +34,10 @@ function onDragOver(e: DragEvent): void {
     if (store.canSend) dragOver.value = true;
 }
 
-function onDragLeave(): void {
-    dragOver.value = false;
+function onDragLeave(e: DragEvent): void {
+    // dragleave also fires when the pointer moves onto a child of the zone.
+    const zone = e.currentTarget as HTMLElement;
+    if (!zone.contains(e.relatedTarget as Node | null)) dragOver.value = false;
 }
 
 function pickFiles(): void {
@@ -63,12 +73,12 @@ function sendText(): void {
             @dragleave="onDragLeave"
             @click="store.canSend && pickFiles()"
         >
-            <div
+            <IconUpload
                 class="drop-icon"
+                :size="20"
+                stroke="1.75"
                 aria-hidden="true"
-            >
-                ⤓
-            </div>
+            />
             <p class="drop-title">{{ store.canSend ? t('drop.title') : t('drop.disabledTitle') }}</p>
             <p class="muted drop-hint">{{ store.canSend ? t('drop.hint') : t('drop.disabledHint') }}</p>
 
@@ -78,22 +88,23 @@ function sendText(): void {
                 @click.stop
             >
                 <button
-                    class="btn btn--sm"
+                    class="btn btn--primary"
                     type="button"
                     @click="pickFiles"
                 >
                     {{ t('drop.files') }}
                 </button>
                 <button
-                    class="btn btn--ghost btn--sm"
+                    class="btn"
                     type="button"
                     @click="pickFolder"
                 >
                     {{ t('drop.folder') }}
                 </button>
                 <button
-                    class="btn btn--ghost btn--sm"
+                    class="btn"
                     type="button"
+                    :aria-expanded="showText"
                     @click="showText = !showText"
                 >
                     {{ t('drop.text') }}
@@ -101,28 +112,37 @@ function sendText(): void {
             </div>
         </div>
 
+        <p
+            v-if="readFailed"
+            class="problem"
+            role="alert"
+        >
+            {{ t('drop.readFailed') }}
+        </p>
+
         <div
             v-if="showText && store.canSend"
-            class="text-send card"
+            class="text-send panel"
         >
             <textarea
                 v-model="textValue"
                 class="field"
                 rows="3"
                 :placeholder="t('text.placeholder')"
+                :aria-label="t('text.title')"
                 @keydown.ctrl.enter="sendText"
                 @keydown.meta.enter="sendText"
             ></textarea>
             <div class="text-actions">
                 <button
-                    class="btn btn--ghost btn--sm"
+                    class="btn btn--sm"
                     type="button"
                     @click="showText = false"
                 >
                     {{ t('text.cancel') }}
                 </button>
                 <button
-                    class="btn btn--sm"
+                    class="btn btn--primary btn--sm"
                     type="button"
                     :disabled="!textValue.trim()"
                     @click="sendText"
@@ -152,57 +172,55 @@ function sendText(): void {
 
 <style scoped>
 .drop {
-    border: 2px dashed var(--border-hover);
-    border-radius: var(--radius-lg);
-    background: var(--bg-secondary);
-    padding: 44px 24px;
+    padding: 40px 24px;
+    border: 2px dashed var(--border-strong);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
     text-align: center;
     cursor: pointer;
-    transition: all var(--transition);
+    transition:
+        background-color var(--dur),
+        border-color var(--dur);
 }
 .drop.over {
     border-color: var(--accent);
-    background: var(--accent-bg);
-    transform: translateY(-1px);
+    background: var(--accent-soft);
 }
 .drop.disabled {
     cursor: default;
-    opacity: 0.85;
-    border-style: solid;
-    border-color: var(--border);
 }
 .drop-icon {
-    font-size: 34px;
     color: var(--accent);
-    line-height: 1;
 }
 .drop-title {
-    font-family: var(--font-display);
-    font-weight: 600;
+    margin: 8px 0 4px;
     font-size: 18px;
-    margin: 12px 0 4px;
+    font-weight: 600;
 }
 .drop-hint {
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
 }
 .drop-actions {
     display: flex;
-    gap: 8px;
-    justify-content: center;
     flex-wrap: wrap;
-    margin-top: 18px;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 16px;
 }
 .text-send {
-    margin-top: 12px;
-    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 12px;
+}
+.text-send textarea {
+    resize: vertical;
 }
 .text-actions {
     display: flex;
-    gap: 8px;
     justify-content: flex-end;
+    gap: 8px;
 }
 </style>

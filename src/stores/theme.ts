@@ -5,21 +5,21 @@ export type Theme = 'light' | 'dark';
 const KEY = 'sidedrop_theme';
 
 export const useThemeStore = defineStore('theme', () => {
-    const theme = ref<Theme>('dark');
+    const theme = ref<Theme>('light');
 
     function apply(next: Theme): void {
         theme.value = next;
-        if (typeof document !== 'undefined') document.documentElement.dataset.theme = next;
+        document.documentElement.dataset.theme = next;
     }
 
     function init(): void {
-        let initial: Theme = 'dark';
+        let initial: Theme = 'light';
         try {
             const saved = localStorage.getItem(KEY);
             if (saved === 'light' || saved === 'dark') initial = saved;
-            else if (window.matchMedia?.('(prefers-color-scheme: light)').matches) initial = 'light';
+            else if (window.matchMedia('(prefers-color-scheme: dark)').matches) initial = 'dark';
         } catch {
-            /* storage/matchMedia may be unavailable */
+            /* storage may be unavailable */
         }
         apply(initial);
     }

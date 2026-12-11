@@ -11,8 +11,8 @@ import viteConfig from '../vite.config';
 
 /**
  * Guards the response headers the static host sends (public/_headers, the Cloudflare Pages format): the CSP allows
- * exactly the inline scripts index.html runs, by hash (none today — add one and this fails until its hash is listed),
- * the web font index.html links and the signaling socket the built app opens, and keeps the strict baseline.
+ * exactly the inline scripts index.html runs, by hash (none today: add one and this fails until its hash is listed),
+ * the font files the build ships and the signaling socket the built app opens, and keeps the strict baseline.
  */
 
 /** A header of the `/*` rule. */
@@ -22,7 +22,7 @@ function header(name: string, file: string = headers): string {
     return value ?? '';
 }
 
-/** The CSP as directive → sources. */
+/** The CSP as directive -> sources. */
 const csp = (file?: string): Map<string, string[]> =>
     new Map(
         header('Content-Security-Policy', file)
@@ -31,7 +31,7 @@ const csp = (file?: string): Map<string, string[]> =>
             .map(([name = '', ...sources]) => [name, sources]),
     );
 
-/** `'sha256-…'` of every script index.html runs inline (data blocks such as JSON-LD never run). */
+/** `'sha256-...'` of every script index.html runs inline (data blocks such as JSON-LD never run). */
 async function inlineScriptHashes(): Promise<string[]> {
     const bodies = [...indexHtml.matchAll(/<script(?![^>]*\ssrc=)([^>]*)>([\s\S]*?)<\/script>/g)]
         .filter(([, attrs = '']) => !/type="application\/(ld\+)?json"/.test(attrs))
@@ -47,7 +47,7 @@ async function inlineScriptHashes(): Promise<string[]> {
 /** VITE_API_URL of the production settings. */
 const prodApiUrl = (/^VITE_API_URL=(.*)$/m.exec(envProd)?.[1] ?? '').trim().replace(/^['"]|['"]$/g, '');
 
-/** `_headers` as `vite build` leaves it for this env — through the plugin vite.config.ts wires in. */
+/** `_headers` as `vite build` leaves it for this env, through the plugin vite.config.ts wires in. */
 function builtHeaders(env: Record<string, string | undefined>): string {
     const plugin = (viteConfig.plugins ?? []).flat().find((p) => (p as Plugin).name === 'pages-headers') as
         Plugin | undefined;
@@ -113,10 +113,10 @@ describe('the Content-Security-Policy', () => {
         expect(server).toEqual([expect.stringMatching(/^https:\/\//), expect.stringMatching(/^wss:\/\//)]);
     });
 
-    it('allows the web font index.html links: its stylesheet and the files it points at', () => {
-        expect(indexHtml).toContain('https://fonts.googleapis.com/css2');
-        expect(csp().get('style-src')).toEqual(["'self'", 'https://fonts.googleapis.com']);
-        expect(csp().get('font-src')).toEqual(["'self'", 'https://fonts.gstatic.com']);
+    it('serves styles and fonts from the app itself, with no third-party font request', () => {
+        expect(indexHtml).not.toMatch(/fonts\.(googleapis|gstatic)\.com/);
+        expect(csp().get('style-src')).toEqual(["'self'"]);
+        expect(csp().get('font-src')).toEqual(["'self'"]);
     });
 
     // Zips are stored, not compressed (core/save.test.ts pins `level: 0`), so fflate never starts its blob: worker.
@@ -126,7 +126,7 @@ describe('the Content-Security-Policy', () => {
 });
 
 describe('the other headers', () => {
-    it('deny framing, sniffing, the Referer and every powerful feature', () => {
+    it('deny framing, sniffing, the Referer and access to devices and sensors', () => {
         expect(header('X-Frame-Options')).toBe('DENY');
         expect(header('X-Content-Type-Options')).toBe('nosniff');
         expect(header('Referrer-Policy')).toBe('no-referrer');
@@ -148,7 +148,7 @@ describe('caching', () => {
         // and all: a file under public/assets/ would keep its name when its content changes, and browsers would go on
         // using the old one for a year.
         expect(existsSync(join(process.cwd(), 'public', 'assets'))).toBe(false);
-        // …and the hashed output stays where the rule looks for it.
+        // The hashed output also has to stay where the rule looks for it.
         expect(viteConfig.build?.assetsDir ?? 'assets').toBe('assets');
     });
 

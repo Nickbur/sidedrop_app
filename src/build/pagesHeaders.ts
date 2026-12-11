@@ -5,8 +5,8 @@ import type { Plugin } from 'vite';
 /**
  * The app is a static SPA on Cloudflare Pages, which sends its response headers from `public/_headers` (copied into
  * `dist/`). The Content-Security-Policy names an origin that depends on the build (the signaling server the bundle
- * talks to), so `_headers` carries `${CSP_…}` placeholders, and this plugin fills `dist/_headers` at the end of
- * `vite build` from the very VITE_* values Vite bakes into the bundle — so the policy can't name another server than
+ * talks to), so `_headers` carries `${CSP_...}` placeholders, and this plugin fills `dist/_headers` at the end of
+ * `vite build` from the very VITE_* values Vite bakes into the bundle, so the policy can't name another server than
  * the bundle calls, and a build against your own server needs no edit.
  */
 
@@ -26,7 +26,7 @@ function originOf(value: string | undefined): string {
 /**
  * The values of the placeholders:
  * `CSP_API_ORIGIN` = the origin of VITE_API_URL (or of `defaultApiUrl`, the app's own fallback in
- * src/api.ts, when the build sets none — so the policy names the server the bundle really calls);
+ * src/api.ts, when the build sets none, so the policy names the server the bundle calls);
  * `CSP_API_WS_ORIGIN` = the same with ws(s) (the signaling WebSocket); `CSP_SENTRY_ORIGIN` = the origin of
  * VITE_SENTRY_DSN without its key, empty when error reporting is off. Sidedrop reports no errors, so its `_headers`
  * names only the two API origins.
@@ -53,7 +53,7 @@ export function fillHeaders(template: string, values: Record<string, string>): s
 /**
  * `assets/404.html`, which the plugin adds to the build next to Vite's hashed output. Cloudflare Pages answers a
  * missing file with the closest `404.html` up the directory tree and, when there is none, with the app's `index.html`
- * (status 200 — the SPA fallback). Under `/assets/*` that fallback would carry the year-long cache `public/_headers`
+ * (status 200, the SPA fallback). Under `/assets/*` that fallback would carry the year-long cache `public/_headers`
  * gives the hashed files: a tab from before a deploy asking for a chunk that is gone would keep HTML under the chunk's
  * name, and a rollback that brings the chunk back would still get it. With this page the answer is a 404, which Pages
  * sends `no-store`; every other unknown path still falls back to `index.html`, so the app's routes keep working.

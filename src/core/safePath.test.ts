@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_NAME_CHARS, MAX_REL_PATH_CHARS, safeFileName, safeRelPath } from './safePath';
 
 /**
- * A peer names the files it sends. The receiver writes them into a folder it picked, or into a zip —
+ * A peer names the files it sends. The receiver writes them into a folder it picked, or into a zip,
  * so a name or path must never climb out of that folder, start at the root, or carry control characters.
  */
 

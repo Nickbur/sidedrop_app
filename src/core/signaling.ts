@@ -21,7 +21,9 @@ export interface SignalingEvents extends Record<string, unknown> {
     error: { code: string };
 }
 
-type Intent = { mode: 'create' } | { mode: 'join'; room?: string; code?: string };
+export type Intent = { mode: 'create' } | { mode: 'join'; room?: string; code?: string };
+
+const ICE_REPLY_TIMEOUT = 5000;
 
 /** WebSocket signaling client with auto-reconnect and token-based room reclaim. */
 export class SignalingClient {
@@ -34,6 +36,8 @@ export class SignalingClient {
     private manualClose = false;
     private backoff = 500;
     private everConnected = false;
+    private iceRequest: Promise<IceServerConfig[] | null> | null = null;
+    private settleIce: ((servers: IceServerConfig[] | null) => void) | null = null;
 
     constructor(private readonly url: string) {}
 
@@ -53,17 +57,39 @@ export class SignalingClient {
         }
     }
 
+    /**
+     * Asks for ICE servers with fresh relay credentials. Resolves `null` when none come: no socket, no
+     * reply in time, or a server too old to know the request.
+     */
+    requestIce(): Promise<IceServerConfig[] | null> {
+        const ws = this.ws;
+        if (this.iceRequest) return this.iceRequest;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(null);
+        this.iceRequest = new Promise((resolve) => {
+            const timer = setTimeout(() => this.settleIce?.(null), ICE_REPLY_TIMEOUT);
+            this.settleIce = (servers) => {
+                clearTimeout(timer);
+                this.settleIce = null;
+                this.iceRequest = null;
+                resolve(servers);
+            };
+        });
+        ws.send(JSON.stringify({ t: 'ice' }));
+        return this.iceRequest;
+    }
+
     close(): void {
         this.manualClose = true;
+        this.settleIce?.(null);
         try {
             this.ws?.send(JSON.stringify({ t: 'bye' }));
         } catch {
-            /* ignore */
+            /* send() throws while the socket is still connecting: there is no room to leave yet */
         }
         try {
             this.ws?.close();
         } catch {
-            /* ignore */
+            /* the client is leaving, a broken socket changes nothing */
         }
         this.ws = null;
     }
@@ -83,6 +109,8 @@ export class SignalingClient {
         };
         ws.onmessage = (e) => this.onMessage(e.data);
         ws.onclose = () => {
+            // The reply cannot arrive on a closed socket.
+            this.settleIce?.(null);
             if (this.manualClose) {
                 this.emitter.emit('status', 'closed');
                 return;
@@ -98,7 +126,7 @@ export class SignalingClient {
             try {
                 ws.close();
             } catch {
-                /* ignore */
+                /* onclose, which schedules the reconnect, still fires for a failed socket */
             }
         };
     }
@@ -150,8 +178,17 @@ export class SignalingClient {
             this.emitter.emit('peer-left', undefined as void);
         } else if (t === 'signal') {
             this.emitter.emit('signal', m.data);
+        } else if (t === 'ice') {
+            this.settleIce?.((m.iceServers as IceServerConfig[]) ?? null);
         } else if (t === 'error') {
-            this.emitter.emit('error', { code: String(m.code) });
+            const code = String(m.code);
+            if (this.settleIce) {
+                this.settleIce(null);
+                // A server that does not know `ice`, or has not attached this socket yet, refuses only the
+                // request itself: the session carries on with the servers it has.
+                if (code === 'bad-request' || code === 'not-in-room') return;
+            }
+            this.emitter.emit('error', { code });
         }
     }
 }

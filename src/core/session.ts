@@ -1,14 +1,14 @@
 import { Emitter } from './emitter';
-import { SignalingClient } from './signaling';
+import { SignalingClient, type Intent } from './signaling';
 import { Peer, type PeerRole, type PeerSignal } from './peer';
-import { TransferEngine, type SendSource } from './transfer';
+import { TransferEngine, randomId, type SendSource } from './transfer';
 import { createSinkStore, type ReceivedFile, type SinkStore } from './opfs';
 import { saveAll, saveReceived, saveText } from './save';
 import { signalingWsUrl, roomLink } from '../api';
 import type { ConnectionStatus, IceServerConfig, TransferItem } from './types';
 import type { Dropped } from './fileTree';
 
-export type Intent = { mode: 'create' } | { mode: 'join'; room?: string; code?: string };
+export type { Intent };
 
 export interface SessionState {
     status: ConnectionStatus;
@@ -29,6 +29,8 @@ export interface SessionEvents extends Record<string, unknown> {
 type IncomingSignal = PeerSignal | { kind: 'rebuild' };
 
 const RECOVER_DELAY = 1200;
+// The relay credentials the server mints live for an hour; renew them with time to spare.
+const ICE_MAX_AGE = 45 * 60 * 1000;
 
 function fileSource(file: File): SendSource {
     return {
@@ -39,11 +41,6 @@ function fileSource(file: File): SendSource {
     };
 }
 
-function uuid(): string {
-    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
-    return Math.random().toString(36).slice(2) + Date.now().toString(36);
-}
-
 export class Session {
     readonly emitter = new Emitter<SessionEvents>();
     readonly engine: TransferEngine;
@@ -52,8 +49,11 @@ export class Session {
     private signaling: SignalingClient | null = null;
     private peer: Peer | null = null;
     private iceServers: IceServerConfig[] = [];
+    private iceReceivedAt = 0;
     private epoch = 0;
-    private hadChannel = false;
+    /** Counts link set-ups; one that waited for ICE servers gives way to anything newer. */
+    private attempt = 0;
+    private signals: Promise<void> = Promise.resolve();
     private recoverTimer: ReturnType<typeof setTimeout> | null = null;
 
     private status: ConnectionStatus = 'idle';
@@ -72,10 +72,8 @@ export class Session {
         this.engine.emitter.on('done', () => this.emitter.emit('items', undefined as void));
     }
 
-    // ── lifecycle ──────────────────────────────────────────────────────────────
-
     start(intent: Intent): void {
-        this.setStatus(intent.mode === 'create' ? 'connecting' : 'connecting');
+        this.status = 'connecting';
         const signaling = new SignalingClient(signalingWsUrl());
         this.signaling = signaling;
         const e = signaling.emitter;
@@ -83,11 +81,15 @@ export class Session {
         e.on('joined', (d) => this.onRoom(d.role, d));
         e.on('peer-joined', () => this.onPeerJoined());
         e.on('peer-left', () => this.onPeerLeft());
-        e.on('signal', (data) => void this.onSignal(data));
+        // One at a time: ICE candidates must not overtake an offer that is waiting for fresh ICE servers.
+        // Only that wait is queued: a connection closed mid-negotiation may leave its promises unsettled.
+        e.on('signal', (data) => {
+            this.signals = this.signals.then(() => this.onSignal(data));
+        });
         e.on('reconnected', () => this.onReconnected());
         e.on('error', ({ code }) => this.onError(code));
         e.on('status', (s) => {
-            if (s === 'reconnecting' && this.status !== 'error') this.setStatus('reconnecting');
+            if (s === 'reconnecting' && this.status !== 'error') this.status = 'reconnecting';
         });
         if (intent.mode === 'create') signaling.create();
         else signaling.join({ room: intent.room, code: intent.code });
@@ -97,8 +99,10 @@ export class Session {
         role: PeerRole,
         d: { roomId: string; code: string; iceServers: IceServerConfig[]; peerPresent?: boolean },
     ): void {
-        this.iceServers = d.iceServers ?? [];
+        this.setIceServers(d.iceServers);
         const firstTime = this.roomId === null;
+        // Offer numbering belongs to whoever hosts, so it starts over when the slots changed hands.
+        if (this.role !== null && this.role !== role) this.epoch = 0;
         this.role = role;
         this.roomId = d.roomId;
         this.code = d.code;
@@ -107,24 +111,29 @@ export class Session {
         this.peerPresent = present;
 
         if (firstTime) {
-            this.setStatus(present ? 'connecting' : 'waiting');
+            this.status = present ? 'connecting' : 'waiting';
+        } else if (!present) {
+            // The other device left while this socket was away, and the notice of it was lost with it.
+            this.onPeerLeft();
+            return;
         }
         // A re-join after a socket blip is answered like any join ("peer present"): a P2P link that
-        // still works is left alone — a dead one recovers through its own connection state.
+        // still works is left alone, and a dead one recovers through its own connection state.
         if (present && !this.peerConnected) {
-            if (role === 'host') this.hostNegotiate();
-            else this.signaling?.sendSignal({ kind: 'rebuild' });
+            this.rebuild();
         } else if (present && this.status === 'reconnecting') {
-            // Only the signaling socket blinked; the P2P link kept working — the session is connected again.
-            this.setStatus('connected');
+            // Only the signaling socket blinked; the P2P link kept working, so the session is connected again.
+            this.status = 'connected';
         }
         this.emitState();
     }
 
     private onPeerJoined(): void {
         this.peerPresent = true;
-        if (this.status === 'waiting') this.setStatus('connecting');
-        if (this.role === 'host') this.hostNegotiate();
+        if (this.status === 'waiting') this.status = 'connecting';
+        // A host that just joined, perhaps a different page, numbers its offers from the start.
+        if (this.role === 'host') void this.hostNegotiate();
+        else this.epoch = 0;
         this.emitState();
     }
 
@@ -132,34 +141,61 @@ export class Session {
         this.peerPresent = false;
         this.peerConnected = false;
         this.clearRecover();
+        this.attempt += 1;
+        if (this.role === 'guest') this.epoch = 0;
         this.teardownPeer();
         this.engine.detachChannel();
-        this.setStatus('waiting');
+        this.status = 'waiting';
         this.emitState();
     }
 
     private onReconnected(): void {
-        if (!this.peerConnected && this.peerPresent) {
-            if (this.role === 'host') this.hostNegotiate();
-            else this.signaling?.sendSignal({ kind: 'rebuild' });
+        if (!this.peerConnected && this.peerPresent) this.rebuild();
+    }
+
+    /** The host offers a new link; the guest asks for one. */
+    private rebuild(): void {
+        if (this.role === 'host') {
+            void this.hostNegotiate();
+            return;
         }
+        // Whatever the host offers from now on is new, however it is numbered.
+        this.epoch = 0;
+        this.signaling?.sendSignal({ kind: 'rebuild' });
     }
 
     private onError(code: string): void {
         this.errorCode = code;
-        this.setStatus('error');
+        // Refusing one request for coming too fast leaves a working link working.
+        if (code !== 'rate-limited' || !this.peerConnected) this.status = 'error';
         this.emitState();
     }
 
-    // ── negotiation ────────────────────────────────────────────────────────────
+    private setIceServers(servers: IceServerConfig[]): void {
+        this.iceServers = servers;
+        this.iceReceivedAt = Date.now();
+    }
 
-    private hostNegotiate(): void {
+    private iceIsStale(): boolean {
+        return Date.now() - this.iceReceivedAt > ICE_MAX_AGE;
+    }
+
+    private async refreshIceServers(): Promise<void> {
+        const servers = await this.signaling?.requestIce();
+        if (servers) this.setIceServers(servers);
+    }
+
+    private async hostNegotiate(): Promise<void> {
+        const attempt = ++this.attempt;
+        // Awaited only when needed, so that a link with fresh servers is set up at once.
+        if (this.iceIsStale()) await this.refreshIceServers();
+        if (attempt !== this.attempt) return;
         this.epoch += 1;
         this.teardownPeer();
         const peer = this.createPeer('host');
         if (!peer) return;
         this.peer = peer;
-        if (this.status !== 'connected') this.setStatus('connecting');
+        if (this.status !== 'connected') this.status = 'connecting';
         void peer.start();
     }
 
@@ -167,27 +203,31 @@ export class Session {
         const signal = asIncoming(data);
         if (!signal) return;
         if (signal.kind === 'rebuild') {
-            if (this.role === 'host') this.hostNegotiate();
+            // Not awaited: the signals queued behind this one must not wait for the new link.
+            if (this.role === 'host') void this.hostNegotiate();
             return;
         }
         if (signal.kind === 'offer') {
             if (this.role !== 'guest') return;
             if (signal.epoch < this.epoch) return;
             this.epoch = signal.epoch;
+            const attempt = ++this.attempt;
+            if (this.iceIsStale()) await this.refreshIceServers();
+            if (attempt !== this.attempt) return;
             this.teardownPeer();
             const peer = this.createPeer('guest');
             if (!peer) return;
             this.peer = peer;
-            if (this.status !== 'connected') this.setStatus('connecting');
-            await peer.handleSignal(signal);
+            if (this.status !== 'connected') this.status = 'connecting';
+            void peer.handleSignal(signal);
             return;
         }
         if (this.peer && signal.epoch === this.peer.epoch) {
-            await this.peer.handleSignal(signal);
+            void this.peer.handleSignal(signal);
         }
     }
 
-    /** A new Peer — or, when the browser refuses to set one up, the error state instead of "Connecting…" forever. */
+    /** A new Peer, or the error state when the browser refuses to set one up (otherwise "Connecting..." never ends). */
     private createPeer(role: PeerRole): Peer | null {
         try {
             return new Peer(role, this.epoch, this.iceServers, this.peerCallbacks());
@@ -201,18 +241,12 @@ export class Session {
         return {
             onSignal: (s: PeerSignal) => this.signaling?.sendSignal(s),
             onChannel: (channel: Parameters<TransferEngine['attachChannel']>[0]) => {
-                this.clearRecover();
-                this.engine.attachChannel(channel, { resume: this.hadChannel });
-                this.hadChannel = true;
-                this.peerConnected = true;
-                this.setStatus('connected');
-                this.emitState();
+                this.engine.attachChannel(channel);
+                this.onConnected();
             },
             onState: (state: RTCPeerConnectionState) => {
                 if (state === 'connected') {
-                    this.peerConnected = true;
-                    this.setStatus('connected');
-                    this.emitState();
+                    this.onConnected();
                 } else if (state === 'failed' || state === 'closed') {
                     this.onConnectionLost();
                 } else if (state === 'disconnected') {
@@ -222,11 +256,19 @@ export class Session {
         };
     }
 
+    private onConnected(): void {
+        this.clearRecover();
+        this.peerConnected = true;
+        this.status = 'connected';
+        this.errorCode = null;
+        this.emitState();
+    }
+
     private onConnectionLost(): void {
         if (!this.peerPresent) return;
         this.peerConnected = false;
         this.engine.detachChannel();
-        this.setStatus('reconnecting');
+        this.status = 'reconnecting';
         this.emitState();
         this.scheduleRecover();
     }
@@ -236,8 +278,7 @@ export class Session {
         this.recoverTimer = setTimeout(() => {
             this.recoverTimer = null;
             if (this.peerConnected || !this.peerPresent) return;
-            if (this.role === 'host') this.hostNegotiate();
-            else this.signaling?.sendSignal({ kind: 'rebuild' });
+            this.rebuild();
         }, RECOVER_DELAY);
     }
 
@@ -253,12 +294,10 @@ export class Session {
         this.peer = null;
     }
 
-    // ── transfers (UI-facing) ────────────────────────────────────────────────────
-
     sendFiles(dropped: Dropped[]): void {
         const entries = dropped.map((d) => ({
             meta: {
-                id: uuid(),
+                id: randomId(),
                 name: d.file.name,
                 size: d.file.size,
                 mime: d.file.type || 'application/octet-stream',
@@ -297,13 +336,12 @@ export class Session {
             if (f) files.push(f);
         }
         if (files.length === 0) return;
-        await saveAll(files);
-        for (const it of ready) this.engine.markSaved(it.id);
+        await saveAll(files, (id) => this.engine.markSaved(id));
     }
 
     /**
-     * The received file behind a row: its stored copy — or, for an empty file (which arrives ready
-     * without one: there is nothing to store), an empty Blob of its type, so it saves like any other.
+     * The received file behind a row: its stored copy. An empty file arrives ready without one
+     * (there is nothing to store), so it gets an empty Blob of its type and saves like any other.
      */
     private receivedFile(item: TransferItem): ReceivedFile | undefined {
         const stored = this.sinkStore.get(item.id);
@@ -332,16 +370,6 @@ export class Session {
         return this.engine.getItems();
     }
 
-    get canSend(): boolean {
-        return this.peerConnected;
-    }
-
-    // ── state plumbing ───────────────────────────────────────────────────────────
-
-    private setStatus(status: ConnectionStatus): void {
-        if (this.status !== status) this.status = status;
-    }
-
     private emitState(): void {
         this.emitter.emit('state', this.snapshot());
     }
@@ -360,6 +388,7 @@ export class Session {
     }
 
     dispose(): void {
+        this.attempt += 1;
         this.clearRecover();
         this.teardownPeer();
         this.signaling?.close();
