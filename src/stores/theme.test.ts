@@ -4,7 +4,7 @@ import { useThemeStore } from './theme';
 
 /**
  * Light or dark: a remembered choice wins, then the system preference, then
- * dark. The theme lands on `<html data-theme>` before the app mounts, so a wrong
+ * light. The theme lands on `<html data-theme>` before the app mounts, so a wrong
  * pick shows up as a flash of the wrong colours on every visit.
  */
 
@@ -16,89 +16,76 @@ function blockStorage(reason: string): void {
     vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse, clear: () => undefined });
 }
 
-function prefersLight(matches: boolean): void {
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: matches && query === '(prefers-color-scheme: light)' }));
+function prefersDark(matches: boolean): void {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: matches && query === '(prefers-color-scheme: dark)' }));
 }
 
 beforeEach(() => {
     setActivePinia(createPinia());
 });
 
-describe('theme store — init', () => {
-    it('defaults to dark', () => {
-        prefersLight(false);
+describe('theme store: init', () => {
+    it('defaults to light', () => {
+        prefersDark(false);
+        const theme = useThemeStore();
+        theme.init();
+        expect(theme.theme).toBe('light');
+        expect(document.documentElement.dataset.theme).toBe('light');
+    });
+
+    it('follows a system that prefers dark', () => {
+        prefersDark(true);
         const theme = useThemeStore();
         theme.init();
         expect(theme.theme).toBe('dark');
         expect(document.documentElement.dataset.theme).toBe('dark');
     });
 
-    it('follows a system that prefers light', () => {
-        prefersLight(true);
+    it('prefers the remembered choice over the system', () => {
+        prefersDark(true);
+        localStorage.setItem('sidedrop_theme', 'light');
         const theme = useThemeStore();
         theme.init();
         expect(theme.theme).toBe('light');
-        expect(document.documentElement.dataset.theme).toBe('light');
-    });
-
-    it('prefers the remembered choice over the system', () => {
-        prefersLight(true);
-        localStorage.setItem('sidedrop_theme', 'dark');
-        const theme = useThemeStore();
-        theme.init();
-        expect(theme.theme).toBe('dark');
     });
 
     it('ignores a remembered value it does not know', () => {
-        prefersLight(false);
+        prefersDark(false);
         localStorage.setItem('sidedrop_theme', 'sepia');
         const theme = useThemeStore();
         theme.init();
-        expect(theme.theme).toBe('dark');
+        expect(theme.theme).toBe('light');
     });
 
-    it('falls back to dark where there is no matchMedia, or storage is blocked', () => {
-        vi.stubGlobal('matchMedia', undefined);
+    it('starts light when storage is blocked, even if the system prefers dark', () => {
+        blockStorage('SecurityError');
+        prefersDark(true);
         const theme = useThemeStore();
         theme.init();
-        expect(theme.theme).toBe('dark');
-
-        blockStorage('SecurityError');
-        prefersLight(true);
-        theme.init();
-        expect(theme.theme).toBe('dark');
+        expect(theme.theme).toBe('light');
     });
 });
 
-describe('theme store — toggle', () => {
-    it('switches between dark and light and remembers the choice', () => {
-        prefersLight(false);
+describe('theme store: toggle', () => {
+    it('switches between light and dark and remembers the choice', () => {
+        prefersDark(false);
         const theme = useThemeStore();
         theme.init();
 
         theme.toggle();
-        expect(theme.theme).toBe('light');
-        expect(document.documentElement.dataset.theme).toBe('light');
-        expect(localStorage.getItem('sidedrop_theme')).toBe('light');
+        expect(theme.theme).toBe('dark');
+        expect(document.documentElement.dataset.theme).toBe('dark');
+        expect(localStorage.getItem('sidedrop_theme')).toBe('dark');
 
         theme.toggle();
-        expect(theme.theme).toBe('dark');
-        expect(localStorage.getItem('sidedrop_theme')).toBe('dark');
+        expect(theme.theme).toBe('light');
+        expect(localStorage.getItem('sidedrop_theme')).toBe('light');
     });
 
     it('still switches when the choice cannot be stored', () => {
         blockStorage('QuotaExceededError');
         const theme = useThemeStore();
         theme.toggle();
-        expect(theme.theme).toBe('light');
-    });
-
-    it('works without a document', () => {
-        const theme = useThemeStore();
-        vi.stubGlobal('document', undefined);
-        theme.toggle();
-        vi.unstubAllGlobals();
-        expect(theme.theme).toBe('light');
-        expect(document.documentElement.dataset.theme).toBeUndefined();
+        expect(theme.theme).toBe('dark');
     });
 });

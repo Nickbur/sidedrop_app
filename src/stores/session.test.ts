@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useSessionStore } from './session';
 import { FakeSession } from '../test/session-fake';
 import { item, sessionState, textFile } from '../test/fixtures';
+import type { TransferItem, TransferStatus } from '../core/types';
 
 /**
  * The store is what every screen reads: the connection state, the transfer
@@ -18,7 +19,7 @@ beforeEach(() => {
     setActivePinia(createPinia());
 });
 
-describe('session store — starting', () => {
+describe('session store: starting', () => {
     it('starts idle with nothing to show, and ignores actions before a room exists', async () => {
         const store = useSessionStore();
         expect(store.state).toEqual(sessionState());
@@ -69,7 +70,7 @@ describe('session store — starting', () => {
     });
 });
 
-describe('session store — following the session', () => {
+describe('session store: following the session', () => {
     it('mirrors connection state and the transfer list as the session reports them', () => {
         const store = useSessionStore();
         store.hostNew();
@@ -96,16 +97,18 @@ describe('session store — following the session', () => {
     });
 
     it.each(['done', 'completed', 'canceled', 'failed'] as const)('counts a %s item as finished', (status) => {
+        vi.useFakeTimers();
         const store = useSessionStore();
         store.hostNew();
         FakeSession.last().setItems([item({ status: 'active' })]);
         expect(store.hasFinished).toBe(false);
+        vi.advanceTimersByTime(200);
         FakeSession.last().setItems([item({ status: 'active' }), item({ id: 'b', status })]);
         expect(store.hasFinished).toBe(true);
     });
 });
 
-describe('session store — actions', () => {
+describe('session store: actions', () => {
     it('passes every transfer action on to the current session', async () => {
         const store = useSessionStore();
         store.hostNew();
@@ -138,96 +141,101 @@ describe('session store — actions', () => {
     });
 });
 
-describe('session store — speed and ETA', () => {
-    /** Fake interval timers and a clock the test sets by hand, in milliseconds. */
-    function clock(): { at: (ms: number) => void } {
-        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
-        let now = 0;
-        vi.spyOn(performance, 'now').mockImplementation(() => now);
-        return { at: (ms) => (now = ms) };
+describe('session store: speed and ETA', () => {
+    const MB = 1024 * 1024;
+
+    /** A store with one session, on fake timers whose clock is also `performance.now`. */
+    function started(): { store: ReturnType<typeof useSessionStore>; session: FakeSession } {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance'] });
+        const store = useSessionStore();
+        store.hostNew();
+        return { store, session: FakeSession.last() };
     }
 
-    it('estimates speed from progress between ticks and smooths it', () => {
-        const time = clock();
-        const store = useSessionStore();
-        store.hostNew();
-        const session = FakeSession.last();
-        const at = (transferred: number): void =>
-            session.replaceItems([item({ id: 'a', size: 10_000, transferred, status: 'active' })]);
+    const file = (transferred: number, status: TransferStatus = 'active'): TransferItem =>
+        item({ id: 'a', size: 100 * MB, transferred, status });
 
-        at(0);
-        time.at(0);
-        vi.advanceTimersByTime(300);
-        expect(store.items[0]).toMatchObject({ speed: 0, eta: Infinity });
+    it('shows speed and time left while a transfer runs', () => {
+        const { store, session } = started();
+        session.setItems([file(0)]);
 
-        at(1000);
-        time.at(500);
-        vi.advanceTimersByTime(300);
-        expect(store.items[0]?.speed).toBe(2000);
-        expect(store.items[0]?.eta).toBe(4.5);
+        for (let step = 1; step <= 4; step += 1) {
+            session.replaceItems([file(step * MB)]);
+            vi.advanceTimersByTime(500);
+        }
 
-        at(3000);
-        time.at(1000);
-        vi.advanceTimersByTime(300);
-        expect(store.items[0]?.speed).toBe(2000 * 0.6 + 4000 * 0.4);
-        expect(store.items[0]?.eta).toBeCloseTo(7000 / 2800);
+        expect(store.items[0]?.speed).toBe(2 * MB);
+        expect(store.items[0]?.eta).toBe(48);
     });
 
-    it('keeps the last estimate when ticks come too close together', () => {
-        const time = clock();
-        const store = useSessionStore();
-        store.hostNew();
-        const session = FakeSession.last();
-        const at = (transferred: number): void =>
-            session.replaceItems([item({ id: 'a', size: 10_000, transferred, status: 'active' })]);
+    it('keeps the figures when the session reports a change between two samples', () => {
+        const { store, session } = started();
+        session.setItems([file(0)]);
+        for (let step = 1; step <= 4; step += 1) {
+            session.replaceItems([file(step * MB)]);
+            vi.advanceTimersByTime(500);
+        }
 
-        at(0);
-        vi.advanceTimersByTime(300);
-        at(1000);
-        time.at(1000);
-        vi.advanceTimersByTime(300);
-        at(5000);
-        time.at(1100);
-        vi.advanceTimersByTime(300);
+        // Every chunk is reported, and each report brings fresh copies with no figures on them.
+        session.setItems([file(5 * MB)]);
+        vi.advanceTimersByTime(200);
 
-        expect(store.items[0]?.speed).toBe(1000);
-        expect(store.items[0]?.eta).toBe(5);
+        expect(store.items[0]).toMatchObject({ transferred: 5 * MB, speed: 2 * MB, eta: 47.5 });
     });
 
-    it('shows no ETA while nothing moves, and forgets items that stopped', () => {
-        const time = clock();
-        const store = useSessionStore();
-        store.hostNew();
-        const session = FakeSession.last();
-        session.replaceItems([item({ id: 'a', size: 10, transferred: 2, status: 'active' })]);
-        vi.advanceTimersByTime(300);
-        time.at(100);
-        vi.advanceTimersByTime(300);
+    it('sees a stall that the session never reports', () => {
+        const { store, session } = started();
+        session.setItems([file(0)]);
+        session.replaceItems([file(2 * MB)]);
+        vi.advanceTimersByTime(1000);
+        expect(store.items[0]?.speed).toBe(2 * MB);
+
+        vi.advanceTimersByTime(10_000);
+
         expect(store.items[0]).toMatchObject({ speed: 0, eta: Infinity });
-        time.at(400);
-        vi.advanceTimersByTime(300);
+    });
+
+    it('shows nothing for a paused transfer and measures anew when it resumes', () => {
+        const { store, session } = started();
+        session.setItems([file(0)]);
+        session.replaceItems([file(2 * MB)]);
+        vi.advanceTimersByTime(1000);
+
+        session.setItems([file(2 * MB, 'paused')]);
+        vi.advanceTimersByTime(200);
         expect(store.items[0]).toMatchObject({ speed: 0, eta: Infinity });
 
-        session.replaceItems([item({ id: 'a', size: 10, transferred: 2, status: 'paused' })]);
-        vi.advanceTimersByTime(300);
-        session.replaceItems([item({ id: 'a', size: 10, transferred: 6, status: 'active' })]);
-        time.at(1000);
-        vi.advanceTimersByTime(300);
+        session.setItems([file(2 * MB)]);
+        vi.advanceTimersByTime(200);
         expect(store.items[0]?.speed).toBe(0);
     });
 
-    it('uses the wall clock where performance.now is unavailable', () => {
-        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
-        vi.stubGlobal('performance', undefined);
-        const store = useSessionStore();
+    it('redraws at once for a first change and gathers the ones that follow it closely', () => {
+        const { store, session } = started();
+        const names = (): string[] => store.items.map((it) => it.id);
+
+        session.setItems([item({ id: 'a', status: 'ready' })]);
+        expect(names()).toEqual(['a']);
+        session.setItems([item({ id: 'b', status: 'ready' })]);
+        session.setItems([item({ id: 'c', status: 'ready' })]);
+        expect(names()).toEqual(['a']);
+
+        vi.advanceTimersByTime(200);
+        expect(names()).toEqual(['c']);
+
+        vi.advanceTimersByTime(400);
+        session.setItems([item({ id: 'd', status: 'ready' })]);
+        expect(names()).toEqual(['d']);
+    });
+
+    it('drops a change still waiting to be shown when another room is started', () => {
+        const { store, session } = started();
+        session.setItems([item({ id: 'a' })]);
+        session.setItems([item({ id: 'b' })]);
+
         store.hostNew();
-        const session = FakeSession.last();
+        vi.advanceTimersByTime(500);
 
-        session.replaceItems([item({ id: 'a', size: 10_000, transferred: 0, status: 'active' })]);
-        vi.advanceTimersByTime(300);
-        session.replaceItems([item({ id: 'a', size: 10_000, transferred: 600, status: 'active' })]);
-        vi.advanceTimersByTime(300);
-
-        expect(store.items[0]?.speed).toBe(2000);
+        expect(store.items).toEqual([]);
     });
 });

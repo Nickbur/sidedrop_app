@@ -5,8 +5,8 @@ import type { ItemMeta, TransferItem } from '../core/types';
 /**
  * Test data in the shapes the app passes around. Every factory returns a
  * complete, valid object and takes overrides for the one or two fields a test
- * cares about — so a test reads as "a received file ready to save", not as a
- * dozen lines of setup.
+ * cares about, so a test states only what matters to it, such as "a received
+ * file ready to save".
  */
 
 export function meta(overrides: Partial<ItemMeta> = {}): ItemMeta {

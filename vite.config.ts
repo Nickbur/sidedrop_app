@@ -4,21 +4,16 @@ import { cssOutputCheck } from './src/build/cssOutput.ts';
 import { pagesHeaders } from './src/build/pagesHeaders.ts';
 
 /**
- * Sidedrop front-end dev server on :8103 — an origin burakov_api's CORS allows.
+ * Sidedrop front-end dev server on :8103, an origin burakov_api's CORS allows.
  * http://localhost is a secure context, so WebRTC / OPFS / clipboard all work in
  * dev without HTTPS; production is served over https at sidedrop.burakov.net.
  */
 export default defineConfig({
-    // Under Vitest only, template URLs to the public dir (`<img src="/favicon.png">`) stay plain
-    // strings, as they are at runtime. Compiled into imports instead, they reach Vitest's module
-    // runner as root-relative ids, which it cannot load on Windows (no drive letter) — so the same
-    // test would pass on macOS / Linux and fail on Windows. Builds and the dev server keep the
-    // default asset handling.
-    // pagesHeaders puts the signaling origin of this build into the CSP of the copied public/_headers.
     plugins: [
         // Fails the build when the minified CSS lost a standard `backdrop-filter` (src/build/cssOutput.ts).
         cssOutputCheck(),
-        vue(process.env.VITEST ? { template: { transformAssetUrls: { includeAbsolute: false } } } : {}),
+        vue(),
+        // Puts the signaling origin of this build into the CSP of the copied public/_headers.
         pagesHeaders({ defaultApiUrl: 'http://localhost:3000' }),
     ],
     server: {
@@ -34,7 +29,8 @@ export default defineConfig({
             VITE_API_URL: 'http://api.test',
             VITE_CLIENT_ID: 'sidedrop',
         },
-        include: ['src/**/*.test.ts'],
+        // Build-time scripts keep their tests next to them as `*.test.mjs`.
+        include: ['src/**/*.test.ts', 'scripts/**/*.test.mjs'],
         setupFiles: ['src/test/setup.ts'],
         // Every mock starts each test empty: a test states the answers it relies on.
         mockReset: true,
@@ -43,7 +39,8 @@ export default defineConfig({
         coverage: {
             enabled: true,
             provider: 'v8',
-            include: ['src/**/*.{ts,vue}'],
+            // A build-time script joins the gate once it has tests.
+            include: ['src/**/*.{ts,vue}', 'scripts/unslop-check.mjs'],
             exclude: ['src/**/*.test.ts', 'src/test/**', 'src/vite-env.d.ts'],
             reporter: ['text-summary'],
             // `build` fails below these. Logic (signaling, peer link, transfer protocol, file storage,

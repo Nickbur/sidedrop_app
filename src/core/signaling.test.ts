@@ -4,8 +4,8 @@ import { FakeWebSocket, installWebSocket } from '../test/fakes';
 
 /**
  * The signaling client is the only part of Sidedrop that talks to the server:
- * it creates or joins a room, relays WebRTC signals, and — when the socket drops
- * — reconnects with growing back-off and reclaims the same room with its token.
+ * it creates or joins a room, relays WebRTC signals and, when the socket drops,
+ * reconnects with growing back-off and reclaims the same room with its token.
  * A fake WebSocket plays the server, so no test ever opens a connection.
  */
 
@@ -34,7 +34,7 @@ beforeEach(() => {
     installWebSocket();
 });
 
-describe('SignalingClient — opening a room', () => {
+describe('SignalingClient: opening a room', () => {
     it('connects to the signaling URL and asks for a new room once the socket opens', () => {
         const client = new SignalingClient(URL);
         const log = record(client);
@@ -97,7 +97,7 @@ describe('SignalingClient — opening a room', () => {
     });
 });
 
-describe('SignalingClient — messages', () => {
+describe('SignalingClient: messages', () => {
     function opened(): { client: SignalingClient; ws: FakeWebSocket; log: Array<[keyof SignalingEvents, unknown]> } {
         const client = new SignalingClient(URL);
         const log = record(client);
@@ -147,7 +147,7 @@ describe('SignalingClient — messages', () => {
     });
 });
 
-describe('SignalingClient — reconnecting', () => {
+describe('SignalingClient: reconnecting', () => {
     it('reconnects with doubling back-off up to 8 s, and resets it once connected', async () => {
         vi.useFakeTimers();
         const client = new SignalingClient(URL);
@@ -218,7 +218,7 @@ describe('SignalingClient — reconnecting', () => {
     });
 });
 
-describe('SignalingClient — close', () => {
+describe('SignalingClient: close', () => {
     it('says goodbye, closes the socket and reports closed without reconnecting', async () => {
         vi.useFakeTimers();
         const client = new SignalingClient(URL);
@@ -260,5 +260,100 @@ describe('SignalingClient — close', () => {
         await vi.advanceTimersByTimeAsync(10_000);
 
         expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+});
+
+describe('SignalingClient: asking for fresh ICE servers', () => {
+    const SERVERS = [{ urls: 'turn:t.example', username: 'u', credential: 'c' }];
+
+    function opened(): { client: SignalingClient; ws: FakeWebSocket; log: ReturnType<typeof record> } {
+        const client = new SignalingClient(URL);
+        const log = record(client);
+        client.create();
+        const ws = FakeWebSocket.last();
+        ws.open();
+        return { client, ws, log };
+    }
+
+    it('sends one request and gives every caller the answer', async () => {
+        const { client, ws } = opened();
+
+        const first = client.requestIce();
+        const second = client.requestIce();
+        ws.receive({ t: 'ice', iceServers: SERVERS });
+
+        expect(await Promise.all([first, second])).toEqual([SERVERS, SERVERS]);
+        expect(ws.messages().filter((m) => m.t === 'ice')).toEqual([{ t: 'ice' }]);
+    });
+
+    it('asks again the next time, and takes an answer without servers as none', async () => {
+        const { client, ws } = opened();
+        const first = client.requestIce();
+        ws.receive({ t: 'ice', iceServers: SERVERS });
+        await first;
+
+        const second = client.requestIce();
+        ws.receive({ t: 'ice' });
+
+        expect(await second).toBeNull();
+        expect(ws.messages().filter((m) => m.t === 'ice')).toHaveLength(2);
+    });
+
+    it('gives up after 5 seconds, and ignores an answer that comes later', async () => {
+        vi.useFakeTimers();
+        const { client, ws } = opened();
+        const request = client.requestIce();
+
+        await vi.advanceTimersByTimeAsync(5000);
+        ws.receive({ t: 'ice', iceServers: SERVERS });
+
+        expect(await request).toBeNull();
+    });
+
+    it.each([
+        ['before there is a socket', () => new SignalingClient(URL)],
+        [
+            'while the socket is still connecting',
+            () => {
+                const client = new SignalingClient(URL);
+                client.create();
+                return client;
+            },
+        ],
+    ])('answers null %s', async (_case, make) => {
+        expect(await make().requestIce()).toBeNull();
+    });
+
+    it.each([
+        ['the socket drops', (_client: SignalingClient, ws: FakeWebSocket) => ws.drop()],
+        ['the client closes', (client: SignalingClient) => client.close()],
+    ])('answers null when %s first', async (_case, end) => {
+        vi.useFakeTimers();
+        const { client, ws } = opened();
+        const request = client.requestIce();
+
+        end(client, ws);
+
+        expect(await request).toBeNull();
+    });
+
+    it.each(['bad-request', 'not-in-room'])('keeps a refusal of the request (%s) to itself', async (code) => {
+        const { client, ws, log } = opened();
+        const request = client.requestIce();
+
+        ws.receive({ t: 'error', code });
+
+        expect(await request).toBeNull();
+        expect(events(log, 'error')).toEqual([]);
+    });
+
+    it('passes any other error on, and stops waiting', async () => {
+        const { client, ws, log } = opened();
+        const request = client.requestIce();
+
+        ws.receive({ t: 'error', code: 'rate-limited' });
+
+        expect(await request).toBeNull();
+        expect(events(log, 'error')).toEqual([{ code: 'rate-limited' }]);
     });
 });

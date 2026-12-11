@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, reactive, ref } from 'vue';
+import { createRateTracker } from '../core/rate';
 import { Session, type Intent, type SessionState } from '../core/session';
 import type { Dropped } from '../core/fileTree';
 import type { TransferItem } from '../core/types';
@@ -15,56 +16,55 @@ const EMPTY: SessionState = {
     errorCode: null,
 };
 
+// The engine reports every chunk; redrawing a few times a second is enough to read.
+const REFRESH_MS = 200;
+// Often enough to take each one-second speed sample, and to see a stall, which reports nothing.
+const TICK_MS = 500;
+
 export const useSessionStore = defineStore('session', () => {
     const state = reactive<SessionState>({ ...EMPTY });
     const items = ref<TransferItem[]>([]);
 
     let session: Session | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
-    const rates = new Map<string, { bytes: number; t: number; speed: number }>();
+    let pause: ReturnType<typeof setTimeout> | null = null;
+    let missed = false;
+    const rates = createRateTracker();
 
+    // Speed and time left are added to every list taken from the session, whatever asked for it.
     function refresh(): void {
-        if (session) items.value = session.getItems();
+        if (session) items.value = rates.annotate(session.getItems(), performance.now());
     }
 
-    function tick(): void {
-        if (!session) return;
-        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        const list = session.getItems();
-        for (const it of list) {
-            if (it.status === 'active') {
-                const prev = rates.get(it.id);
-                if (prev) {
-                    const dt = (now - prev.t) / 1000;
-                    if (dt >= 0.2) {
-                        const inst = Math.max(0, (it.transferred - prev.bytes) / dt);
-                        const speed = prev.speed > 0 ? prev.speed * 0.6 + inst * 0.4 : inst;
-                        it.speed = speed;
-                        it.eta = speed > 0 ? Math.max(0, (it.size - it.transferred) / speed) : Infinity;
-                        rates.set(it.id, { bytes: it.transferred, t: now, speed });
-                    } else {
-                        it.speed = prev.speed;
-                        it.eta = prev.speed > 0 ? Math.max(0, (it.size - it.transferred) / prev.speed) : Infinity;
-                    }
-                } else {
-                    rates.set(it.id, { bytes: it.transferred, t: now, speed: 0 });
-                }
-            } else {
-                rates.delete(it.id);
-            }
+    /** The first change shows at once; those that follow within the pause are shown together after it. */
+    function onItems(): void {
+        if (pause) {
+            missed = true;
+            return;
         }
-        items.value = list;
+        refresh();
+        pause = setTimeout(() => {
+            pause = null;
+            if (!missed) return;
+            missed = false;
+            onItems();
+        }, REFRESH_MS);
     }
 
     function wire(s: Session): void {
         s.emitter.on('state', (st) => Object.assign(state, st));
-        s.emitter.on('items', refresh);
-        if (!timer) timer = setInterval(tick, 300);
+        s.emitter.on('items', onItems);
+        timer ??= setInterval(() => {
+            if (items.value.some((it) => it.status === 'active')) refresh();
+        }, TICK_MS);
     }
 
     function fresh(): Session {
         session?.dispose();
         rates.clear();
+        if (pause) clearTimeout(pause);
+        pause = null;
+        missed = false;
         Object.assign(state, EMPTY);
         items.value = [];
         session = new Session();

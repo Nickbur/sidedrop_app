@@ -8,12 +8,12 @@ const ICE_URL = /^(stuns?|turns?):/i;
 /**
  * The ICE servers a browser accepts: only `stun:` / `stuns:` / `turn:` / `turns:` URLs, and only entries
  * left with one. A malformed URL (an unfilled server placeholder, say) makes `new RTCPeerConnection` throw,
- * and then no transfer could start at all — without it the link still forms over the servers that are fine.
+ * and then no transfer could start at all. Without it the link still forms over the servers that are fine.
  */
-export function usableIceServers(servers: IceServerConfig[] | undefined): IceServerConfig[] {
+export function usableIceServers(servers: IceServerConfig[]): IceServerConfig[] {
     const valid = (url: unknown): url is string => typeof url === 'string' && ICE_URL.test(url.trim());
     const usable: IceServerConfig[] = [];
-    for (const server of servers ?? []) {
+    for (const server of servers) {
         if (!Array.isArray(server.urls)) {
             if (valid(server.urls)) usable.push(server);
             continue;
@@ -46,6 +46,7 @@ function channelAdapter(pc: RTCPeerConnection, dc: RTCDataChannel): Channel {
     dc.onbufferedamountlow = () => onDrain?.();
     return {
         send(data) {
+            // RTCDataChannel.send is declared as separate overloads, so the union has to be narrowed first.
             if (typeof data === 'string') dc.send(data);
             else dc.send(data);
         },
@@ -144,12 +145,12 @@ export class Peer {
         try {
             this.dc?.close();
         } catch {
-            /* ignore */
+            /* the connection below must still be closed */
         }
         try {
             this.pc.close();
         } catch {
-            /* ignore */
+            /* nothing left to release */
         }
     }
 }

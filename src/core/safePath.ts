@@ -1,7 +1,7 @@
 /**
  * Names and relative paths a peer announces for its files, made safe to write into the folder the
  * receiver picked and to put into a zip: a malicious peer must not reach outside that folder
- * (`../x`, `/etc/x`, `a\..\x` — "zip-slip") or smuggle control characters into a name.
+ * (`../x`, `/etc/x`, `a\..\x`, known as "zip-slip") or smuggle control characters into a name.
  */
 
 /** Most file systems allow at most 255 characters in one name. */
@@ -10,7 +10,7 @@ export const MAX_NAME_CHARS = 255;
 export const MAX_REL_PATH_CHARS = 1024;
 
 // Control characters (C0 + DEL): never part of a real file name.
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- matching control characters is what this pattern is for
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 
 /** One file name: no path separators, no control characters, never empty, `.` or `..`. */

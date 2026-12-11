@@ -8,12 +8,14 @@ import {
     encodeChunk,
     encodeControl,
     parseControl,
+    takeFitting,
+    wireBytes,
     type Control,
 } from './protocol';
-import type { ItemKind, ItemMeta, TransferItem } from './types';
+import type { ItemMeta, TransferFailure, TransferItem } from './types';
 import { safeFileName, safeRelPath } from './safePath';
 
-/** Abstract bidirectional channel — a real RTCDataChannel adapter or a test fake. */
+/** Abstract bidirectional channel: a real RTCDataChannel adapter or a test fake. */
 export interface Channel {
     send(data: string | ArrayBuffer): void;
     bufferedAmount(): number;
@@ -31,8 +33,10 @@ export interface SendSource {
 
 /** A destination for received bytes (OPFS, memory, or a test buffer). */
 export interface Sink {
-    writeAt(offset: number, data: Uint8Array): Promise<void>;
+    writeAt(offset: number, data: Uint8Array<ArrayBuffer>): Promise<void>;
     close(): Promise<void>;
+    /** Give up on the file: nothing of it stays stored. Never rejects. */
+    discard(): Promise<void>;
 }
 
 export type SinkFactory = (meta: ItemMeta) => Promise<Sink>;
@@ -41,7 +45,6 @@ export interface EngineEvents extends Record<string, unknown> {
     change: void;
     added: TransferItem;
     done: TransferItem;
-    error: { id?: string; message: string };
 }
 
 interface SendState {
@@ -59,10 +62,11 @@ interface RecvState {
     meta: ItemMeta;
     item: TransferItem;
     sink: Sink | null;
+    phase: 'receiving' | 'complete' | 'canceled' | 'failed';
     received: number;
     lastAck: number;
-    complete: boolean;
-    canceled: boolean;
+    /** Reads back a text that arrived in chunks; null for a file. */
+    readText: (() => string) | null;
 }
 
 const HIGH_WATER = 8 * 1024 * 1024;
@@ -72,7 +76,13 @@ const ACK_INTERVAL = 256 * 1024;
 export class TransferEngine {
     readonly emitter = new Emitter<EngineEvents>();
 
+    /** Lets the other side tell whether it still talks to the engine that holds the unfinished items. */
+    private readonly session = randomId();
+    private peerSession: string | undefined;
+
     private channel: Channel | null = null;
+    /** The other side has introduced itself on this channel. Nothing about items is sent before that. */
+    private ready = false;
     private gen = 0;
     private pumping = false;
     private drainResolvers: Array<() => void> = [];
@@ -81,64 +91,44 @@ export class TransferEngine {
     private readonly recvByIndex = new Map<number, RecvState>();
     private readonly order: TransferItem[] = [];
     private sendCounter = 0;
+    /** Items the other side has not been told about yet. */
+    private announce: ItemMeta[] = [];
 
     private queue: Promise<void> = Promise.resolve();
     private changeScheduled = false;
 
     constructor(private readonly sinkFactory: SinkFactory) {}
 
-    // ── channel lifecycle ────────────────────────────────────────────────────
-
-    attachChannel(channel: Channel, opts: { resume?: boolean } = {}): void {
+    // Whether this is the same peer as before is known only once its hello arrives, and resuming waits for that.
+    attachChannel(channel: Channel): void {
         this.channel = channel;
+        this.ready = false;
         this.gen += 1;
+        // A rebuilt link can replace a channel that was never reported lost: stop waiting for it to drain.
+        this.resolveDrains();
         channel.onMessage((data) => this.enqueueMessage(data));
         channel.onDrain(() => this.resolveDrains());
         channel.setLowThreshold(LOW_WATER);
-        channel.send(encodeControl({ t: 'hello', v: PROTOCOL_VERSION }));
-
-        if (opts.resume) {
-            const metas: ItemMeta[] = [];
-            for (const s of this.sendByIndex.values()) {
-                if (s.done || s.canceled) continue;
-                s.sent = Math.min(s.sent, s.acked);
-                s.eofSent = false;
-                s.item.status = 'active';
-                s.item.transferred = s.sent;
-                metas.push(s.meta);
-            }
-            if (metas.length > 0) channel.send(encodeControl({ t: 'batch', items: metas }));
-
-            const resumeItems: Array<{ i: number; have: number }> = [];
-            for (const r of this.recvByIndex.values()) {
-                if (r.complete || r.canceled) continue;
-                r.item.status = 'active';
-                resumeItems.push({ i: r.meta.i, have: r.received });
-            }
-            if (resumeItems.length > 0) channel.send(encodeControl({ t: 'resume', items: resumeItems }));
-        }
-
+        channel.send(encodeControl({ t: 'hello', v: PROTOCOL_VERSION, session: this.session, peer: this.peerSession }));
         this.scheduleChange();
-        void this.pump();
     }
 
     detachChannel(): void {
         this.channel = null;
+        this.ready = false;
         this.gen += 1;
+        this.announce = [];
         this.resolveDrains();
         for (const s of this.sendByIndex.values()) {
             if (!s.done && !s.canceled) s.item.status = 'paused';
         }
         for (const r of this.recvByIndex.values()) {
-            if (!r.complete && !r.canceled) r.item.status = 'paused';
+            if (r.phase === 'receiving') r.item.status = 'paused';
         }
         this.scheduleChange();
     }
 
-    // ── sending ──────────────────────────────────────────────────────────────
-
-    enqueue(entries: Array<{ meta: Omit<ItemMeta, 'i'>; source: SendSource }>): void {
-        const metas: ItemMeta[] = [];
+    enqueue(entries: Array<{ meta: Omit<ItemMeta, 'i'>; source: SendSource; text?: string }>): void {
         for (const entry of entries) {
             const i = this.sendCounter;
             this.sendCounter += 1;
@@ -146,64 +136,67 @@ export class TransferEngine {
             const item: TransferItem = {
                 ...meta,
                 dir: 'send',
-                status: 'queued',
+                // An empty file has no bytes to pump but still waits for the receiver's 'got'.
+                status: meta.size === 0 ? 'active' : 'queued',
                 transferred: 0,
+                // Speed is measured on what arrived, not on what filled the channel's buffer.
+                confirmed: 0,
                 speed: 0,
                 eta: Infinity,
+                ...(entry.text !== undefined ? { text: entry.text } : {}),
             };
-            const state: SendState = {
+            this.sendByIndex.set(i, {
                 meta,
                 item,
                 source: entry.source,
                 sent: 0,
                 acked: 0,
                 eofSent: false,
-                // An empty file has no bytes to pump but still waits for the receiver's 'got'.
                 done: false,
                 canceled: false,
-            };
-            if (meta.size === 0) item.status = 'active';
-            this.sendByIndex.set(i, state);
+            });
             this.order.push(item);
-            metas.push(meta);
+            // Without a ready channel the item is announced when the other side introduces itself.
+            if (this.ready) this.announce.push(meta);
             this.emitter.emit('added', item);
-        }
-        if (this.channel && metas.length > 0) {
-            this.channel.send(encodeControl({ t: 'batch', items: metas }));
         }
         this.scheduleChange();
         void this.pump();
     }
 
     sendText(name: string, content: string): void {
-        const i = this.sendCounter;
-        this.sendCounter += 1;
-        const id = cryptoId();
-        const size = new TextEncoder().encode(content).length;
-        const item: TransferItem = {
-            i,
-            id,
-            name,
-            size,
-            mime: 'text/plain',
-            kind: 'text',
-            dir: 'send',
-            status: 'done',
-            transferred: size,
-            speed: 0,
-            eta: 0,
-            text: content,
-        };
-        this.order.push(item);
-        this.emitter.emit('added', item);
-        this.channel?.send(encodeControl({ t: 'text', id, name, content }));
-        this.emitter.emit('done', item);
-        this.scheduleChange();
+        const bytes = new TextEncoder().encode(content);
+        const id = randomId();
+        const message = encodeControl({ t: 'text', id, name, content });
+        const meta = { id, name, size: bytes.length, mime: 'text/plain', kind: 'text' as const };
+
+        if (this.channel && this.ready && wireBytes(message) <= controlBudget(this.channel)) {
+            this.channel.send(message);
+            const item: TransferItem = {
+                ...meta,
+                i: this.sendCounter,
+                dir: 'send',
+                status: 'done',
+                transferred: bytes.length,
+                speed: 0,
+                eta: 0,
+                text: content,
+            };
+            this.sendCounter += 1;
+            this.order.push(item);
+            this.emitter.emit('added', item);
+            this.emitter.emit('done', item);
+            this.scheduleChange();
+            return;
+        }
+        // Too long for one message, or nobody to send it to yet: it travels in chunks like a file, and the
+        // row is done only when the other side confirms it has all of it.
+        const source: SendSource = { size: bytes.length, slice: async (start, end) => bytes.subarray(start, end) };
+        this.enqueue([{ meta, source, text: content }]);
     }
 
-    private chunkSize(): number {
-        const max = this.channel ? this.channel.maxMessageSize() : DEFAULT_CHUNK_SIZE + CHUNK_HEADER_BYTES;
-        const usable = Math.max(MIN_CHUNK_SIZE, max - CHUNK_HEADER_BYTES);
+    private chunkSize(channel: Channel): number {
+        const usable = Math.max(MIN_CHUNK_SIZE, channel.maxMessageSize() - CHUNK_HEADER_BYTES);
         return Math.min(DEFAULT_CHUNK_SIZE, usable);
     }
 
@@ -220,17 +213,30 @@ export class TransferEngine {
         this.pumping = true;
         const gen = this.gen;
         try {
-            while (this.channel && gen === this.gen) {
+            while (this.channel && this.ready && gen === this.gen) {
                 const channel = this.channel;
-                const s = this.nextActiveSend();
-                if (!s) break;
                 if (channel.bufferedAmount() > HIGH_WATER) {
                     await this.waitDrain(gen);
                     continue;
                 }
+                // The other side must know an item before its first chunk arrives.
+                if (this.announce.length > 0) {
+                    const items = takeFitting(this.announce, { t: 'batch', items: [] }, controlBudget(channel));
+                    channel.send(encodeControl({ t: 'batch', items }));
+                    continue;
+                }
+                const s = this.nextActiveSend();
+                if (!s) break;
                 const start = s.sent;
-                const end = Math.min(s.meta.size, start + this.chunkSize());
-                const data = await s.source.slice(start, end);
+                const end = Math.min(s.meta.size, start + this.chunkSize(channel));
+                let data: Uint8Array;
+                try {
+                    data = await s.source.slice(start, end);
+                } catch {
+                    // Changed, moved or locked since it was picked. The files behind it still go.
+                    if (!s.canceled) this.failSend(s);
+                    continue;
+                }
                 if (gen !== this.gen || this.channel !== channel) break;
                 // Canceled (by either side) while the chunk was being read: send nothing more of it.
                 if (s.canceled) continue;
@@ -244,10 +250,13 @@ export class TransferEngine {
                 }
                 this.scheduleChange();
             }
-        } catch (err) {
-            this.emitter.emit('error', { message: err instanceof Error ? err.message : 'send failed' });
+        } catch {
+            // A channel refuses a message only while it is closing. The link is rebuilt and the handshake
+            // sends again whatever the other side has not confirmed.
         } finally {
             this.pumping = false;
+            // A new channel may have become ready while this loop was still waiting on the old one.
+            if (gen !== this.gen) void this.pump();
         }
     }
 
@@ -267,13 +276,11 @@ export class TransferEngine {
         for (const resolve of resolvers) resolve();
     }
 
-    // ── receiving ──────────────────────────────────────────────────────────────
-
     private enqueueMessage(data: string | ArrayBuffer): void {
         this.queue = this.queue
             .then(() => this.process(data))
-            .catch((err) => {
-                this.emitter.emit('error', { message: err instanceof Error ? err.message : 'receive failed' });
+            .catch(() => {
+                // A message the other side got wrong is dropped; the ones behind it still count.
             });
     }
 
@@ -290,6 +297,7 @@ export class TransferEngine {
     private async handleControl(msg: Control): Promise<void> {
         switch (msg.t) {
             case 'hello':
+                this.onHello(msg.session, msg.peer);
                 return;
             case 'batch':
                 for (const meta of msg.items) await this.ensureRecv(meta);
@@ -301,7 +309,7 @@ export class TransferEngine {
                 return;
             case 'ack': {
                 const s = this.sendByIndex.get(msg.i);
-                if (s) s.acked = Math.max(s.acked, msg.recv);
+                if (s) this.confirm(s, msg.recv);
                 return;
             }
             case 'got': {
@@ -320,7 +328,7 @@ export class TransferEngine {
                     const s = this.sendByIndex.get(i);
                     if (s && !s.done && !s.canceled) {
                         s.sent = Math.min(s.meta.size, Math.max(s.sent, have));
-                        s.acked = Math.max(s.acked, have);
+                        this.confirm(s, have);
                         s.eofSent = false;
                         s.item.status = 'active';
                         s.item.transferred = s.sent;
@@ -332,28 +340,82 @@ export class TransferEngine {
             }
             case 'cancel-send': {
                 const r = this.recvByIndex.get(msg.i);
-                if (r && !r.complete) {
-                    r.canceled = true;
-                    r.item.status = 'canceled';
-                    if (r.sink) void r.sink.close();
-                    this.scheduleChange();
-                }
+                if (r && (r.phase === 'receiving' || r.phase === 'failed')) this.dropRecv(r);
                 return;
             }
             case 'cancel-recv': {
                 const s = this.sendByIndex.get(msg.i);
-                if (s && !s.done) {
-                    s.canceled = true;
-                    s.item.status = 'canceled';
-                    this.scheduleChange();
-                }
+                if (s && !s.done && !s.canceled) this.dropSend(s);
                 return;
             }
         }
     }
 
+    private onHello(session: string | undefined, knows: string | undefined): void {
+        // Resume only when each side still remembers the other. A reload, a new room or another device gives
+        // a different session, and an offset acknowledged by the old one means nothing to the new one.
+        const returning = session !== undefined && session === this.peerSession && knows === this.session;
+        this.peerSession = session;
+        if (!returning) this.forgetPeer();
+        this.ready = true;
+        this.resume(returning);
+    }
+
+    private forgetPeer(): void {
+        for (const s of this.sendByIndex.values()) {
+            s.sent = 0;
+            s.acked = 0;
+            if (!s.done) s.item.confirmed = 0;
+        }
+        for (const r of this.recvByIndex.values()) {
+            if (r.phase === 'receiving') this.fail(r, 'sender-left');
+        }
+        // The new peer numbers its items from zero again; finished rows stay in the list and can be saved.
+        this.recvByIndex.clear();
+    }
+
+    private resume(returning: boolean): void {
+        this.announce = [];
+        for (const s of this.sendByIndex.values()) {
+            if (s.canceled) {
+                // The cancel may have happened while there was no channel to say so.
+                if (returning) this.sendControl({ t: 'cancel-send', i: s.meta.i });
+                continue;
+            }
+            if (s.done) continue;
+            s.sent = Math.min(s.sent, s.acked);
+            s.eofSent = false;
+            s.item.status = s.sent > 0 || s.meta.size === 0 ? 'active' : 'queued';
+            s.item.transferred = s.sent;
+            this.announce.push(s.meta);
+        }
+        const have: Array<{ i: number; have: number }> = [];
+        for (const r of this.recvByIndex.values()) {
+            if (r.phase !== 'receiving') continue;
+            r.item.status = r.received > 0 ? 'active' : 'queued';
+            have.push({ i: r.meta.i, have: r.received });
+        }
+        while (this.channel && have.length > 0) {
+            const items = takeFitting(have, { t: 'resume', items: [] }, controlBudget(this.channel));
+            this.sendControl({ t: 'resume', items });
+        }
+        this.scheduleChange();
+        void this.pump();
+    }
+
+    private confirm(s: SendState, have: number): void {
+        s.acked = Math.max(s.acked, have);
+        s.item.confirmed = s.acked;
+    }
+
     private async ensureRecv(announced: ItemMeta): Promise<void> {
-        if (this.recvByIndex.has(announced.i)) return;
+        const known = this.recvByIndex.get(announced.i);
+        if (known) {
+            // Announced again after a reconnect: the sender may have missed how this one ended.
+            if (known.phase === 'complete') this.sendControl({ t: 'got', i: announced.i });
+            else if (known.phase !== 'receiving') this.sendControl({ t: 'cancel-recv', i: announced.i });
+            return;
+        }
         // The peer names its files: the name and path are made safe here, once, before anything stores,
         // shows, writes or zips them (no climbing out of the receiver's folder, no control characters).
         const meta: ItemMeta = {
@@ -363,8 +425,11 @@ export class TransferEngine {
         };
         const item: TransferItem = {
             ...meta,
+            // A long text is a file until it is whole, so that it shows progress and can be canceled.
+            kind: 'file',
             dir: 'recv',
-            status: 'active',
+            // The sender takes one file at a time, so an announced one waits until its first bytes arrive.
+            status: 'queued',
             transferred: 0,
             speed: 0,
             eta: Infinity,
@@ -373,27 +438,30 @@ export class TransferEngine {
             meta,
             item,
             sink: null,
+            phase: 'receiving',
             received: 0,
             lastAck: 0,
-            complete: false,
-            canceled: false,
+            readText: null,
         };
         this.recvByIndex.set(meta.i, state);
         this.order.push(item);
         this.emitter.emit('added', item);
-        if (meta.size === 0) {
-            state.complete = true;
-            item.status = 'ready';
-            this.sendControl({ t: 'got', i: meta.i });
-            this.emitter.emit('done', item);
-        } else {
-            try {
-                state.sink = await this.sinkFactory(meta);
-            } catch (err) {
-                item.status = 'failed';
-                item.error = err instanceof Error ? err.message : 'sink error';
+        try {
+            if (meta.kind === 'text') {
+                const buffer = textBuffer(meta.size);
+                state.sink = buffer;
+                state.readText = buffer.read;
+            } else if (meta.size > 0) {
+                const sink = await this.sinkFactory(meta);
+                // The user may have canceled while the sink was being opened.
+                if (isReceiving(state)) state.sink = sink;
+                else await sink.discard();
             }
+        } catch {
+            this.fail(state, 'storage');
+            return;
         }
+        if (meta.size === 0) await this.complete(state);
         this.scheduleChange();
     }
 
@@ -421,10 +489,23 @@ export class TransferEngine {
         this.scheduleChange();
     }
 
-    private async handleChunk(index: number, offset: number, payload: Uint8Array): Promise<void> {
+    private async handleChunk(index: number, offset: number, payload: Uint8Array<ArrayBuffer>): Promise<void> {
         const r = this.recvByIndex.get(index);
-        if (!r || r.canceled || r.complete || !r.sink) return;
-        await r.sink.writeAt(offset, payload);
+        if (!r || !isReceiving(r) || !r.sink) return;
+        // The channel is ordered, so a hole means bytes went missing: such a file must never read as complete.
+        if (offset > r.received) {
+            this.fail(r, 'incomplete');
+            return;
+        }
+        try {
+            await r.sink.writeAt(offset, payload);
+        } catch {
+            // A cancel releases the sink under a pending write; only a file still wanted has failed.
+            if (isReceiving(r)) this.fail(r, 'storage');
+            return;
+        }
+        // Canceled while the chunk was being written.
+        if (!isReceiving(r)) return;
         r.received = Math.max(r.received, offset + payload.byteLength);
         r.item.transferred = r.received;
         r.item.status = 'active';
@@ -432,40 +513,88 @@ export class TransferEngine {
             r.lastAck = r.received;
             this.sendControl({ t: 'ack', i: index, recv: r.received });
         }
-        if (r.received >= r.meta.size) {
-            r.complete = true;
-            await r.sink.close();
-            r.item.status = 'ready';
-            this.sendControl({ t: 'ack', i: index, recv: r.received });
-            this.sendControl({ t: 'got', i: index });
-            this.emitter.emit('done', r.item);
-        }
+        if (r.received >= r.meta.size) await this.complete(r);
         this.scheduleChange();
     }
 
-    private sendControl(msg: Control): void {
-        this.channel?.send(encodeControl(msg));
+    private async complete(r: RecvState): Promise<void> {
+        r.phase = 'complete';
+        try {
+            await r.sink?.close();
+        } catch {
+            // OPFS commits the file on close, which is where a full disk shows up.
+            this.fail(r, 'storage');
+            return;
+        }
+        if (r.readText) {
+            r.item.kind = 'text';
+            r.item.text = r.readText();
+            r.item.status = 'completed';
+        } else {
+            r.item.status = 'ready';
+        }
+        this.sendControl({ t: 'ack', i: r.meta.i, recv: r.received });
+        this.sendControl({ t: 'got', i: r.meta.i });
+        this.emitter.emit('done', r.item);
     }
 
-    // ── UI-facing ────────────────────────────────────────────────────────────
+    private fail(r: RecvState, reason: TransferFailure): void {
+        r.phase = 'failed';
+        r.item.status = 'failed';
+        r.item.error = reason;
+        this.release(r);
+        // Without this the sender would wait for a confirmation that never comes.
+        this.sendControl({ t: 'cancel-recv', i: r.meta.i });
+        this.scheduleChange();
+    }
+
+    private failSend(s: SendState): void {
+        this.dropSend(s);
+        s.item.status = 'failed';
+        s.item.error = 'read';
+        this.sendControl({ t: 'cancel-send', i: s.meta.i });
+    }
+
+    private dropRecv(r: RecvState): void {
+        r.phase = 'canceled';
+        r.item.status = 'canceled';
+        this.release(r);
+        this.scheduleChange();
+    }
+
+    private dropSend(s: SendState): void {
+        s.canceled = true;
+        s.item.status = 'canceled';
+        this.announce = this.announce.filter((meta) => meta.i !== s.meta.i);
+        this.scheduleChange();
+    }
+
+    private release(r: RecvState): void {
+        void r.sink?.discard();
+        r.sink = null;
+    }
+
+    private sendControl(msg: Control): void {
+        if (!this.ready) return;
+        try {
+            this.channel?.send(encodeControl(msg));
+        } catch {
+            // The channel is closing. Cancels and confirmations are repeated after the next handshake.
+        }
+    }
 
     cancel(id: string): void {
         for (const s of this.sendByIndex.values()) {
             if (s.item.id === id && !s.done && !s.canceled) {
-                s.canceled = true;
-                s.item.status = 'canceled';
+                this.dropSend(s);
                 this.sendControl({ t: 'cancel-send', i: s.meta.i });
-                this.scheduleChange();
                 return;
             }
         }
         for (const r of this.recvByIndex.values()) {
-            if (r.item.id === id && !r.complete && !r.canceled) {
-                r.canceled = true;
-                r.item.status = 'canceled';
-                if (r.sink) void r.sink.close();
+            if (r.item.id === id && (r.phase === 'receiving' || r.phase === 'failed')) {
+                this.dropRecv(r);
                 this.sendControl({ t: 'cancel-recv', i: r.meta.i });
-                this.scheduleChange();
                 return;
             }
         }
@@ -479,45 +608,28 @@ export class TransferEngine {
         }
     }
 
-    sinkFor(id: string): RecvState | undefined {
-        for (const r of this.recvByIndex.values()) if (r.item.id === id) return r;
-        return undefined;
-    }
-
     getItems(): TransferItem[] {
         return this.order.map((it) => ({ ...it }));
     }
 
+    /** Takes finished rows off the list. What the two sides know about each item stays, for a reconnect. */
     clearFinished(): void {
-        const drop = new Set<string>();
-        for (const it of this.order) {
-            if (
-                it.status === 'done' ||
-                it.status === 'completed' ||
-                it.status === 'canceled' ||
-                it.status === 'failed'
-            ) {
-                drop.add(it.id);
+        for (let idx = this.order.length - 1; idx >= 0; idx -= 1) {
+            const status = this.order[idx]?.status;
+            if (status === 'done' || status === 'completed' || status === 'canceled' || status === 'failed') {
+                this.order.splice(idx, 1);
             }
         }
-        for (let idx = this.order.length - 1; idx >= 0; idx -= 1) {
-            const it = this.order[idx];
-            if (it && drop.has(it.id)) this.order.splice(idx, 1);
-        }
-        for (const [i, s] of [...this.sendByIndex]) if (drop.has(s.item.id)) this.sendByIndex.delete(i);
-        for (const [i, r] of [...this.recvByIndex]) if (drop.has(r.item.id)) this.recvByIndex.delete(i);
         this.scheduleChange();
     }
 
     private scheduleChange(): void {
         if (this.changeScheduled) return;
         this.changeScheduled = true;
-        const flush = (): void => {
+        queueMicrotask(() => {
             this.changeScheduled = false;
             this.emitter.emit('change', undefined as void);
-        };
-        if (typeof queueMicrotask === 'function') queueMicrotask(flush);
-        else void Promise.resolve().then(flush);
+        });
     }
 
     dispose(): void {
@@ -526,9 +638,31 @@ export class TransferEngine {
     }
 }
 
-function cryptoId(): string {
-    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
-    return Math.random().toString(36).slice(2) + Date.now().toString(36);
+/** The largest control message to put on a channel: its own limit, and never more than one chunk. */
+function controlBudget(channel: Channel): number {
+    return Math.min(DEFAULT_CHUNK_SIZE, channel.maxMessageSize());
 }
 
-export type { ItemKind };
+// A function, because TypeScript keeps a property narrowed across an await, where a cancel can change it.
+function isReceiving(r: RecvState): boolean {
+    return r.phase === 'receiving';
+}
+
+/** Where a long text lands: memory, since it becomes a row on screen and never a stored file. */
+function textBuffer(size: number): Sink & { read: () => string } {
+    const bytes = new Uint8Array(size);
+    return {
+        async writeAt(offset, data) {
+            bytes.set(data, offset);
+        },
+        async close() {},
+        async discard() {},
+        read: () => new TextDecoder().decode(bytes),
+    };
+}
+
+// crypto.randomUUID exists only in secure contexts, and a dev server opened over a LAN address is plain http.
+export function randomId(): string {
+    if ('randomUUID' in crypto) return crypto.randomUUID();
+    return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}

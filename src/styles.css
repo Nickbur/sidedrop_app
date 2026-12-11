@@ -1,89 +1,62 @@
-/* Sidedrop — design tokens ported from the burakov design system
-   (Golos Text display + dusty indigo + warm neutrals). Dark is the default. */
+/* The "Paper" visual passport (burakov_docs/sidedrop/visual-passport.md). Light is the primary theme. */
 
 :root {
-    --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    --font-mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
-    --font-display: 'Golos Text', var(--font-sans);
+    --bg: #eef1f3;
+    --surface: #f9fafb;
+    --surface-sunk: #e4e9ed;
+    --border: #d5dce1;
+    --border-strong: #b9c3cb;
+    --text: #15202b;
+    --text-secondary: #4a5763;
+    --text-muted: #5e6a76;
+    --ink: #15202b;
+    --on-ink: #f9fafb;
+    --accent: #2f5bd3;
+    --accent-hover: #2549b0;
+    --accent-soft: rgba(47, 91, 211, 0.1);
+    --ok: #2e7d4f;
+    --warn: #9a6200;
+    --danger: #b3261e;
+    /* The QR code stays light in both themes so that any camera reads it. */
+    --qr-paper: #f9fafb;
 
-    --container: 1080px;
-    --radius-sm: 6px;
-    --radius: 10px;
-    --radius-lg: 14px;
-    --radius-xl: 20px;
-    --radius-pill: 999px;
+    --font-sans: 'Onest Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', Consolas, monospace;
 
-    --ease-out: cubic-bezier(0.22, 0.7, 0.3, 1);
-    --ease-spring: cubic-bezier(0.34, 1.2, 0.5, 1);
-    --dur-fast: 120ms;
-    --dur-base: 200ms;
-    --transition: var(--dur-fast) var(--ease-out);
+    --radius-panel: 8px;
+    --radius-control: 6px;
+    --radius-small: 4px;
 
-    --accent-50: #f0f0f8;
-    --accent-100: #dcdcf0;
-    --accent-200: #cfd0ea;
-    --accent-300: #a3a6d6;
-    --accent-400: #7178bd;
-    --accent-500: #5f66a8;
-    --accent-600: #4b4f95;
-    --accent-700: #3d417e;
-    --accent-800: #353869;
-    --accent-900: #282a52;
+    --container: 1040px;
+    --dur: 140ms;
+    color-scheme: light;
+}
 
-    /* Dark — default */
-    --bg: #0c0a09;
-    --bg-secondary: #141110;
-    --bg-card: #1c1917;
-    --border: #2a2521;
-    --border-hover: #3d3833;
-    --border-light: rgba(255, 255, 255, 0.05);
-    --text: #faf8f5;
-    --text-secondary: #a8a29b;
-    --text-muted: #78716a;
-
-    --accent: var(--accent-400);
-    --accent-dim: var(--accent-500);
-    --accent-contrast: #ffffff;
-    --accent-bg: rgba(113, 120, 189, 0.14);
-    --accent-glow: rgba(113, 120, 189, 0.14);
-    --accent-bloom: rgba(113, 120, 189, 0.22);
-
-    --danger: #e5675f;
-    --ok: #6bbf8a;
-    --warn: #d9a441;
-
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-md: 0 10px 30px -14px rgba(0, 0, 0, 0.65);
-    --shadow-lg: 0 28px 60px -24px rgba(0, 0, 0, 0.75);
+:root[data-theme='dark'] {
+    --bg: #11161c;
+    --surface: #182029;
+    --surface-sunk: #0d1217;
+    --border: #27313c;
+    --border-strong: #3a4652;
+    --text: #e8edf1;
+    --text-secondary: #a9b4be;
+    --text-muted: #8a96a1;
+    --ink: #e8edf1;
+    --on-ink: #11161c;
+    --accent: #7c9bf0;
+    --accent-hover: #98b1f4;
+    --accent-soft: rgba(124, 155, 240, 0.14);
+    --ok: #5cb881;
+    --warn: #e0a93b;
+    --danger: #f07167;
     color-scheme: dark;
 }
 
-:root[data-theme='light'] {
-    --bg: #faf9f7;
-    --bg-secondary: #f3f1ed;
-    --bg-card: #ffffff;
-    --border: #e7e3dd;
-    --border-hover: #d8d2ca;
-    --border-light: rgba(255, 255, 255, 0.9);
-    --text: #1c1917;
-    --text-secondary: #57534e;
-    --text-muted: #837b73;
-
-    --accent: var(--accent-600);
-    --accent-dim: var(--accent-700);
-    --accent-contrast: #ffffff;
-    --accent-bg: rgba(75, 79, 149, 0.1);
-    --accent-glow: rgba(75, 79, 149, 0.12);
-    --accent-bloom: rgba(75, 79, 149, 0.1);
-
-    --danger: #c0392b;
-    --ok: #3f9d63;
-    --warn: #b9822a;
-
-    --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.06);
-    --shadow-md: 0 10px 30px -14px rgba(28, 25, 23, 0.14);
-    --shadow-lg: 0 28px 60px -24px rgba(28, 25, 23, 0.2);
-    color-scheme: light;
+/* Every transition takes its time from --dur, so one value turns them all off. */
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --dur: 0ms;
+    }
 }
 
 *,
@@ -101,45 +74,62 @@ body {
 body {
     font-family: var(--font-sans);
     font-size: 15px;
-    line-height: 1.55;
+    line-height: 1.5;
     color: var(--text);
     background: var(--bg);
     -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
 }
 
 h1,
-h2,
-h3 {
-    font-family: var(--font-display);
+h2 {
     font-weight: 600;
-    line-height: 1.2;
-    margin: 0 0 0.5em;
+    line-height: 1.25;
+    margin: 0;
 }
 
 a {
     color: var(--accent);
     text-decoration: none;
-    transition: color var(--transition);
+    transition: color var(--dur);
 }
 a:hover {
-    color: var(--accent-dim);
+    color: var(--accent-hover);
+}
+
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+button,
+input,
+textarea {
+    font-family: inherit;
 }
 
 .muted {
     color: var(--text-muted);
 }
-.mono {
-    font-family: var(--font-mono);
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
+
 .container {
     max-width: var(--container);
     margin: 0 auto;
     padding-inline: 20px;
 }
 
-button {
-    font-family: inherit;
+.panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
 }
 
 .btn {
@@ -147,106 +137,108 @@ button {
     align-items: center;
     justify-content: center;
     gap: 8px;
-    padding: 10px 18px;
-    border-radius: var(--radius);
-    border: 1px solid transparent;
-    background: var(--accent);
-    color: var(--accent-contrast);
-    font-weight: 600;
+    min-height: 40px;
+    padding: 8px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--text);
     font-size: 14px;
+    font-weight: 500;
     cursor: pointer;
-    transition: all var(--transition);
-    white-space: nowrap;
+    transition:
+        background-color var(--dur),
+        border-color var(--dur),
+        color var(--dur);
 }
-.btn:hover {
-    background: var(--accent-dim);
+.btn:hover:not(:disabled) {
+    border-color: var(--border-strong);
 }
 .btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }
-.btn--ghost {
-    background: transparent;
-    color: var(--text);
-    border-color: var(--border);
+.btn--primary {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--on-ink);
 }
-.btn--ghost:hover {
-    background: var(--bg-secondary);
-    border-color: var(--border-hover);
-}
-.btn--sm {
-    padding: 6px 12px;
-    font-size: 13px;
-    border-radius: var(--radius-sm);
+.btn--primary:hover:not(:disabled) {
+    border-color: var(--text-secondary);
+    background: var(--text-secondary);
 }
 .btn--danger {
-    background: transparent;
     color: var(--danger);
-    border-color: var(--border);
 }
-.btn--danger:hover {
+.btn--danger:hover:not(:disabled) {
     border-color: var(--danger);
-    background: var(--bg-secondary);
+}
+.btn--sm {
+    min-height: 32px;
+    padding: 4px 12px;
+    font-size: 13px;
 }
 
 .field {
     display: block;
     width: 100%;
-    padding: 11px 14px;
-    border-radius: var(--radius);
+    min-width: 0;
+    padding: 9px 12px;
     border: 1px solid var(--border);
-    background: var(--bg-secondary);
+    border-radius: var(--radius-control);
+    background: var(--surface-sunk);
     color: var(--text);
     font-size: 15px;
-    transition: border-color var(--transition);
+    transition: border-color var(--dur);
 }
-.field:focus {
-    outline: none;
+.field:focus-visible {
     border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-bg);
+    outline: 3px solid var(--accent-soft);
+    outline-offset: 0;
 }
 
-.card {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sm);
-}
-
-.badge {
+.secure {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 9px;
-    border-radius: var(--radius-pill);
-    font-size: 12px;
-    font-weight: 600;
-    background: var(--accent-bg);
-    color: var(--accent);
-}
-.badge--ok {
-    background: color-mix(in srgb, var(--ok) 16%, transparent);
-    color: var(--ok);
-}
-.badge--muted {
-    background: var(--bg-secondary);
-    color: var(--text-muted);
-}
-.badge--warn {
-    background: color-mix(in srgb, var(--warn) 18%, transparent);
-    color: var(--warn);
+    font-size: 13px;
+    color: var(--text-secondary);
 }
 
-.spinner {
-    width: 16px;
-    height: 16px;
-    border: 2px solid var(--border);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
+.problem {
+    margin: 8px 0;
+    font-size: 13px;
+    color: var(--danger);
 }
-@keyframes spin {
-    to {
-        transform: rotate(360deg);
+
+/* The file circle of the logo marks every state. */
+.dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-muted);
+}
+.dot--accent {
+    background: var(--accent);
+}
+.dot--ok {
+    background: var(--ok);
+}
+.dot--warn {
+    background: var(--warn);
+}
+.dot--danger {
+    background: var(--danger);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .dot--pulse {
+        animation: pulse 1.2s ease-in-out infinite;
+    }
+}
+@keyframes pulse {
+    50% {
+        opacity: 0.35;
     }
 }

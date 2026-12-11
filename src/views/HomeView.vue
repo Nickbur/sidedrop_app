@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { IconAlertTriangle, IconLock } from '@tabler/icons-vue';
 import { useSessionStore } from '../stores/session';
 import PairingPanel from '../components/PairingPanel.vue';
 import DropZone from '../components/DropZone.vue';
@@ -12,11 +13,38 @@ const { t } = useI18n();
 const route = useRoute();
 const store = useSessionStore();
 
+/**
+ * A file dropped outside the drop zone would make the browser open it, which ends the session. Text dragged
+ * into a field keeps working.
+ */
+function keepPage(e: DragEvent): void {
+    const textIntoField =
+        !e.dataTransfer?.types.includes('Files') &&
+        (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement);
+    if (!textIntoField) e.preventDefault();
+}
+
 onMounted(() => {
+    window.addEventListener('dragover', keepPage);
+    window.addEventListener('drop', keepPage);
     const room = route.params.room;
     if (typeof room === 'string' && room.length > 0) store.joinRoom(room);
     else store.hostNew();
 });
+
+onUnmounted(() => {
+    window.removeEventListener('dragover', keepPage);
+    window.removeEventListener('drop', keepPage);
+});
+
+// The room goes back to "waiting" after a connection: the other device left, which is worth saying.
+const peerLeft = ref(false);
+watch(
+    () => store.state.status,
+    (status, previous) => {
+        peerLeft.value = status === 'waiting' && (previous === 'connected' || previous === 'reconnecting');
+    },
+);
 
 const errorMessage = computed(() => {
     switch (store.state.errorCode) {
@@ -24,6 +52,10 @@ const errorMessage = computed(() => {
             return t('conn.roomFull');
         case 'room-not-found':
             return t('conn.notFound');
+        case 'peer-failed':
+            return t('conn.peerFailed');
+        case 'rate-limited':
+            return t('conn.rateLimited');
         default:
             return t('conn.error');
     }
@@ -32,7 +64,7 @@ const errorMessage = computed(() => {
 const statusText = computed(() => {
     switch (store.state.status) {
         case 'waiting':
-            return t('conn.waiting');
+            return peerLeft.value ? t('conn.peerLeft') : t('conn.waiting');
         case 'connected':
             return t('conn.connected');
         case 'reconnecting':
@@ -49,15 +81,16 @@ const statusText = computed(() => {
 const dotClass = computed(() => {
     switch (store.state.status) {
         case 'connected':
-            return 'ok';
+            return 'dot--ok';
         case 'reconnecting':
-            return 'warn';
+            return 'dot--warn';
         case 'error':
-            return 'danger';
+            return 'dot--danger';
         case 'waiting':
-            return 'muted';
+        case 'closed':
+            return '';
         default:
-            return 'pulse';
+            return 'dot--accent dot--pulse';
     }
 });
 
@@ -66,24 +99,33 @@ const showMemoryWarn = computed(() => store.state.sinkMode === 'memory');
 
 <template>
     <section class="page container">
-        <p class="tagline muted">{{ t('tagline') }}</p>
+        <h1 class="tagline">{{ t('tagline') }}</h1>
 
         <div class="status-bar">
-            <span class="status">
+            <p
+                class="status"
+                role="status"
+            >
                 <span
                     class="dot"
                     :class="dotClass"
                 ></span>
                 {{ statusText }}
-            </span>
+            </p>
             <span
                 v-if="store.state.status === 'connected'"
-                class="badge badge--ok"
-                >🔒 {{ t('conn.secure') }}</span
+                class="secure"
             >
+                <IconLock
+                    :size="16"
+                    stroke="1.75"
+                    aria-hidden="true"
+                />
+                {{ t('conn.secure') }}
+            </span>
             <button
                 v-if="store.state.status === 'error'"
-                class="btn btn--sm"
+                class="btn btn--primary btn--sm"
                 type="button"
                 @click="store.hostNew()"
             >
@@ -91,22 +133,28 @@ const showMemoryWarn = computed(() => store.state.sinkMode === 'memory');
             </button>
         </div>
 
-        <div class="card main-card">
+        <div class="panel main-card">
             <DropZone v-if="store.canSend" />
             <div
                 v-else-if="store.state.status === 'error'"
                 class="error-box"
             >
-                <p class="err">{{ errorMessage }}</p>
+                <p class="problem">{{ errorMessage }}</p>
             </div>
             <PairingPanel v-else />
         </div>
 
         <p
             v-if="showMemoryWarn"
-            class="warn-note muted"
+            class="warn-note"
         >
-            ⚠ {{ t('save.memoryWarn') }}
+            <IconAlertTriangle
+                class="warn-icon"
+                :size="18"
+                stroke="1.75"
+                aria-hidden="true"
+            />
+            <span>{{ t('save.memoryWarn') }}</span>
         </p>
 
         <TransferTable />
@@ -116,83 +164,58 @@ const showMemoryWarn = computed(() => store.state.sinkMode === 'memory');
 
 <style scoped>
 .page {
-    padding: 32px 20px 64px;
+    padding-block: 32px 64px;
 }
 .tagline {
+    max-width: 52ch;
+    margin: 0 auto 20px;
     text-align: center;
-    font-size: 15px;
-    margin: 8px 0 24px;
+    font-size: 20px;
 }
 .status-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 8px 16px;
     margin-bottom: 16px;
-    flex-wrap: wrap;
 }
 .status {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    margin: 0;
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-secondary);
 }
-.dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: var(--text-muted);
-}
-.dot.ok {
-    background: var(--ok);
-}
-.dot.warn {
-    background: var(--warn);
-}
-.dot.danger {
-    background: var(--danger);
-}
-.dot.muted {
-    background: var(--text-muted);
-}
-.dot.pulse {
-    background: var(--accent);
-    animation: pulse 1.2s ease-in-out infinite;
-}
-@keyframes pulse {
-    0%,
-    100% {
-        opacity: 1;
-    }
-    50% {
-        opacity: 0.35;
-    }
-}
 .main-card {
-    padding: 28px;
-    max-width: 760px;
-    margin: 0 auto;
-}
-.error-box {
-    text-align: center;
     padding: 24px;
 }
-.err {
-    color: var(--danger);
-    font-weight: 600;
+.error-box {
+    padding: 24px;
+    text-align: center;
+}
+.error-box .problem {
     margin: 0;
+    font-size: 15px;
 }
 .warn-note {
-    max-width: 760px;
-    margin: 12px auto 0;
-    text-align: center;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 12px 0 0;
     font-size: 13px;
+    color: var(--text-secondary);
+}
+.warn-icon {
+    flex: none;
+    color: var(--warn);
 }
 @media (max-width: 560px) {
     .main-card {
-        padding: 20px 16px;
+        padding: 16px;
     }
 }
 </style>

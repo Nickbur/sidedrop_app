@@ -5,8 +5,8 @@ import { defineComponent, h, type Component } from 'vue';
 import { i18n } from '../i18n';
 
 /**
- * Mounts a screen the way the app does — real i18n, real Pinia, a router with
- * the app's paths — so a test exercises the screen's own wiring (route params,
+ * Mounts a screen the way the app does (real i18n, real Pinia, a router with
+ * the app's paths), so a test exercises the screen's own wiring (route params,
  * `RouterView`) instead of a hand-made imitation of it. Only the session is
  * fake: screen tests mock `core/session` with `test/session-fake`.
  */
@@ -29,7 +29,7 @@ export interface Rendered {
     pinia: Pinia;
 }
 
-/** The button whose visible label is exactly `label` — screens are driven the way a reader sees them. */
+/** The button whose visible label is exactly `label`: screens are driven the way a reader sees them. */
 export function button(wrapper: VueWrapper, label: string): DOMWrapper<HTMLButtonElement> {
     const found = wrapper.findAll('button').find((b) => b.text().trim() === label);
     if (!found) {
@@ -45,7 +45,7 @@ export function hasButton(wrapper: VueWrapper, label: string): boolean {
 }
 
 /**
- * Navigates to `path`, mounts `component` on it and lets its `onMounted` work
+ * Opens `path`, mounts `component` on it and lets its `onMounted` work
  * settle. The returned Pinia is active, so `useSessionStore()` in the test reads
  * the same store the screen uses.
  */

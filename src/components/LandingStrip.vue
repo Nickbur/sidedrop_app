@@ -1,59 +1,62 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
+import { LINKS } from './links';
 
 const { t } = useI18n();
 
-const tiles = [
-    { icon: '⚡', key: 'how' },
-    { icon: '🔒', key: 'priv' },
-    { icon: '⌗', key: 'oss' },
-] as const;
+const STEPS = ['open', 'pair', 'drop'] as const;
 </script>
 
 <template>
-    <section class="landing">
-        <div
-            v-for="tile in tiles"
-            :key="tile.key"
-            class="tile"
-        >
-            <span
-                class="tile-icon"
-                aria-hidden="true"
-                >{{ tile.icon }}</span
+    <section
+        class="how"
+        aria-labelledby="how-title"
+    >
+        <h2 id="how-title">{{ t('landing.title') }}</h2>
+        <ol>
+            <li
+                v-for="step in STEPS"
+                :key="step"
             >
-            <h3>{{ t(`landing.${tile.key}.title`) }}</h3>
-            <p class="muted">{{ t(`landing.${tile.key}.body`) }}</p>
-        </div>
+                {{ t(`landing.${step}`) }}
+            </li>
+        </ol>
+        <p class="muted">{{ t('landing.seen') }}</p>
+        <p class="links">
+            <a
+                :href="LINKS.privacy"
+                target="_blank"
+                rel="noopener"
+                >{{ t('landing.privacy') }}</a
+            >
+            <a
+                :href="LINKS.source"
+                target="_blank"
+                rel="noopener"
+                >{{ t('landing.source') }}</a
+            >
+        </p>
     </section>
 </template>
 
 <style scoped>
-.landing {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 20px;
-    margin-top: 56px;
+.how {
+    max-width: 68ch;
+    margin: 56px auto 0;
 }
-.tile {
-    padding: 4px 8px;
+.how h2 {
+    font-size: 18px;
 }
-.tile-icon {
-    font-size: 22px;
+.how ol {
+    margin: 12px 0 16px;
+    padding-left: 20px;
 }
-.tile h3 {
-    font-size: 16px;
-    margin: 10px 0 6px;
+.how p {
+    margin: 0 0 12px;
 }
-.tile p {
-    font-size: 14px;
-    margin: 0;
-    line-height: 1.5;
-}
-@media (max-width: 720px) {
-    .landing {
-        grid-template-columns: 1fr;
-        gap: 24px;
-    }
+.links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
 }
 </style>

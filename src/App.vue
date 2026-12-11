@@ -1,60 +1,65 @@
 <script setup lang="ts">
 import { RouterView } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { setLocale, type Locale } from './i18n';
+import { IconLock, IconMoon, IconSun } from '@tabler/icons-vue';
+import LogoMark from './components/LogoMark.vue';
+import { LINKS } from './components/links';
+import { setLocale } from './i18n';
 import { useThemeStore } from './stores/theme';
 
 const { t, locale } = useI18n();
 const theme = useThemeStore();
 
-const GITHUB = 'https://github.com/Nickbur/sidedrop_app';
-const SPONSOR = 'https://github.com/sponsors/Nickbur';
-const SITE = 'https://burakov.net';
-// The user guide lives on docs.burakov.net; the legal pages on Sidedrop's burakov.net project page.
-const DOCS = 'https://docs.burakov.net/sidedrop';
-const PRIVACY = 'https://burakov.net/projects/sidedrop/privacy';
-const TERMS = 'https://burakov.net/projects/sidedrop/terms';
+const FOOTER = ['site', 'source', 'docs', 'privacy', 'terms'] as const;
 
 function switchLang(): void {
-    setLocale(locale.value === 'ru' ? 'en' : ('ru' as Locale));
+    setLocale(locale.value === 'ru' ? 'en' : 'ru');
 }
 </script>
 
 <template>
     <div class="app">
         <header class="topbar">
-            <a
-                class="brand"
-                href="/"
-            >
-                <img
-                    class="mark"
-                    src="/favicon.png"
-                    alt=""
-                    aria-hidden="true"
-                    width="22"
-                    height="22"
-                />
-                <span class="brand-name">{{ t('brand') }}</span>
-                <span class="brand-sub muted">{{ t('by') }}</span>
-            </a>
-            <div class="topbar-right">
-                <button
-                    class="icon-btn"
-                    type="button"
-                    :title="t('lang.switch')"
-                    @click="switchLang"
+            <div class="topbar-inner container">
+                <a
+                    class="brand"
+                    href="/"
                 >
-                    {{ locale === 'ru' ? 'EN' : 'RU' }}
-                </button>
-                <button
-                    class="icon-btn"
-                    type="button"
-                    :title="t('theme.toggle')"
-                    @click="theme.toggle()"
-                >
-                    <span aria-hidden="true">{{ theme.theme === 'dark' ? '☾' : '☀' }}</span>
-                </button>
+                    <LogoMark />
+                    <span class="brand-name">{{ t('brand') }}</span>
+                    <span class="brand-sub muted">{{ t('by') }}</span>
+                </a>
+                <div class="topbar-right">
+                    <button
+                        class="btn btn--sm switch"
+                        type="button"
+                        :title="t('lang.switch')"
+                        :aria-label="t('lang.switch')"
+                        @click="switchLang"
+                    >
+                        {{ locale === 'ru' ? 'EN' : 'RU' }}
+                    </button>
+                    <button
+                        class="btn btn--sm switch"
+                        type="button"
+                        :title="t('theme.toggle')"
+                        :aria-label="t('theme.toggle')"
+                        @click="theme.toggle()"
+                    >
+                        <IconMoon
+                            v-if="theme.theme === 'dark'"
+                            :size="18"
+                            stroke="1.75"
+                            aria-hidden="true"
+                        />
+                        <IconSun
+                            v-else
+                            :size="18"
+                            stroke="1.75"
+                            aria-hidden="true"
+                        />
+                    </button>
+                </div>
             </div>
         </header>
 
@@ -63,51 +68,25 @@ function switchLang(): void {
         </main>
 
         <footer class="foot">
-            <div class="foot-inner">
-                <span class="badge badge--ok">🔒 {{ t('conn.secure') }}</span>
-                <span class="foot-links">
-                    <a
-                        :href="SITE"
-                        target="_blank"
-                        rel="noopener"
-                        >{{ t('footer.site') }}</a
-                    >
-                    <span class="dot">·</span>
-                    <a
-                        :href="GITHUB"
-                        target="_blank"
-                        rel="noopener"
-                        >{{ t('footer.source') }}</a
-                    >
-                    <span class="dot">·</span>
-                    <a
-                        :href="DOCS"
-                        target="_blank"
-                        rel="noopener"
-                        >{{ t('footer.docs') }}</a
-                    >
-                    <span class="dot">·</span>
-                    <a
-                        :href="PRIVACY"
-                        target="_blank"
-                        rel="noopener"
-                        >{{ t('footer.privacy') }}</a
-                    >
-                    <span class="dot">·</span>
-                    <a
-                        :href="TERMS"
-                        target="_blank"
-                        rel="noopener"
-                        >{{ t('footer.terms') }}</a
-                    >
-                    <span class="dot">·</span>
-                    <a
-                        :href="SPONSOR"
-                        target="_blank"
-                        rel="noopener"
-                        >{{ t('footer.sponsor') }}</a
-                    >
+            <div class="foot-inner container">
+                <span class="secure">
+                    <IconLock
+                        :size="16"
+                        stroke="1.75"
+                        aria-hidden="true"
+                    />
+                    {{ t('conn.secure') }}
                 </span>
+                <nav class="foot-links">
+                    <a
+                        v-for="name in FOOTER"
+                        :key="name"
+                        :href="LINKS[name]"
+                        target="_blank"
+                        rel="noopener"
+                        >{{ t(`footer.${name}`) }}</a
+                    >
+                </nav>
                 <span class="muted foot-tag">{{ t('footer.tagline') }}</span>
             </div>
         </footer>
@@ -119,69 +98,46 @@ function switchLang(): void {
     min-height: 100dvh;
     display: flex;
     flex-direction: column;
-    background: var(--bg);
 }
 
 .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+}
+.topbar-inner {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 14px 20px;
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 82%, transparent);
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    backdrop-filter: blur(10px);
+    width: 100%;
+    padding-block: 12px;
 }
 .brand {
     display: inline-flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
-    color: var(--text);
+    color: var(--ink);
 }
 .brand:hover {
-    color: var(--text);
-}
-.mark {
-    width: 22px;
-    height: 22px;
-    border-radius: 6px;
-    align-self: center;
+    color: var(--ink);
 }
 .brand-name {
-    font-family: var(--font-display);
-    font-weight: 700;
     font-size: 18px;
-    letter-spacing: -0.01em;
+    font-weight: 600;
 }
 .brand-sub {
-    font-size: 12px;
+    font-size: 13px;
 }
 .topbar-right {
     display: inline-flex;
     gap: 8px;
 }
-.icon-btn {
-    min-width: 38px;
-    height: 34px;
-    padding: 0 10px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all var(--transition);
-}
-.icon-btn:hover {
-    color: var(--text);
-    border-color: var(--border-hover);
+.switch {
+    min-width: 40px;
+    padding-inline: 10px;
 }
 
 .main {
@@ -191,27 +147,22 @@ function switchLang(): void {
 
 .foot {
     border-top: 1px solid var(--border);
-    padding: 18px 20px;
+    padding-block: 20px;
 }
 .foot-inner {
-    max-width: var(--container);
-    margin: 0 auto;
     display: flex;
-    align-items: center;
-    gap: 16px;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: center;
+    gap: 12px 24px;
+    width: 100%;
     font-size: 13px;
 }
 .foot-links {
-    color: var(--text-secondary);
-}
-.foot-links .dot {
-    margin: 0 8px;
-    color: var(--text-muted);
-}
-.foot-tag {
-    font-size: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 16px;
 }
 @media (max-width: 560px) {
     .brand-sub {

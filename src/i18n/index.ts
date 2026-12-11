@@ -12,15 +12,12 @@ function initialLocale(): Locale {
     } catch {
         /* storage may be unavailable */
     }
-    if (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('ru')) {
-        return 'ru';
-    }
-    return 'en';
+    return navigator.language.toLowerCase().startsWith('ru') ? 'ru' : 'en';
 }
 
 /** Stamp the language on `<html lang>` (screen readers, hyphenation, translation prompts). */
 function markDocument(locale: Locale): void {
-    if (typeof document !== 'undefined') document.documentElement.setAttribute('lang', locale);
+    document.documentElement.setAttribute('lang', locale);
 }
 
 const startLocale = initialLocale();
@@ -32,7 +29,7 @@ export const i18n = createI18n({
     messages: { en, ru },
 });
 
-// index.html says `lang="en"`; a Russian start must say so from the first paint, not only after a switch.
+// index.html says `lang="en"`; a Russian start must say so from the first paint, before any switch.
 markDocument(startLocale);
 
 export function setLocale(locale: Locale): void {

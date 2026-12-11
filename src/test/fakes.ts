@@ -9,8 +9,6 @@ import { vi, type Mock } from 'vitest';
  * network.
  */
 
-// ── WebSocket ────────────────────────────────────────────────────────────────
-
 export class FakeWebSocket {
     static readonly CONNECTING = 0;
     static readonly OPEN = 1;
@@ -19,7 +17,6 @@ export class FakeWebSocket {
 
     static instances: FakeWebSocket[] = [];
 
-    /** The most recently constructed socket. */
     static last(): FakeWebSocket {
         const ws = FakeWebSocket.instances.at(-1);
         if (!ws) throw new Error('no WebSocket was opened');
@@ -29,7 +26,7 @@ export class FakeWebSocket {
     readyState = FakeWebSocket.CONNECTING;
     readonly sent: string[] = [];
     closeCalls = 0;
-    /** When set, `close()` throws — the way a browser can on an already-broken socket. */
+    /** When set, `close()` throws, the way a browser can on an already-broken socket. */
     throwOnClose = false;
 
     onopen: (() => void) | null = null;
@@ -59,7 +56,7 @@ export class FakeWebSocket {
         return this.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
     }
 
-    // drivers — the server side
+    // The methods below play the server.
 
     open(): void {
         this.readyState = FakeWebSocket.OPEN;
@@ -89,8 +86,6 @@ export function installWebSocket(): void {
     FakeWebSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeWebSocket);
 }
-
-// ── WebRTC ───────────────────────────────────────────────────────────────────
 
 export class FakeDataChannel {
     binaryType = 'blob';
@@ -127,7 +122,7 @@ export class FakeDataChannel {
             .map((raw) => JSON.parse(raw) as Record<string, unknown>);
     }
 
-    // drivers — the other browser
+    // The methods below play the other browser.
 
     open(): void {
         this.readyState = 'open';
@@ -206,7 +201,7 @@ export class FakeRTCPeerConnection {
         this.connectionState = 'closed';
     }
 
-    // drivers — the network / the other browser
+    // The methods below play the network and the other browser.
 
     setState(state: RTCPeerConnectionState): void {
         this.connectionState = state;
@@ -228,8 +223,6 @@ export function installWebRtc(): void {
     FakeRTCPeerConnection.instances = [];
     vi.stubGlobal('RTCPeerConnection', FakeRTCPeerConnection);
 }
-
-// ── Clipboard ────────────────────────────────────────────────────────────────
 
 /** Replaces `navigator.clipboard.writeText` for one test; the returned mock records what was copied. */
 export function stubClipboard(result: 'ok' | 'blocked' = 'ok'): Mock<(text: string) => Promise<void>> {

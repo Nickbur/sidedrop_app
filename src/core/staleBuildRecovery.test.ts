@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installStaleBuildRecovery, isChunkLoadError } from './staleBuildRecovery';
 
 /**
- * A tab still running the previous build reloads for fresh chunks — whether Vite reports the
- * missing chunk or it surfaces as an unhandled rejection — at most once a minute, so a deploy that
- * really lacks a chunk never loops while a tab left open across deploys recovers from each one.
+ * A tab still running the previous build reloads for fresh chunks, whether Vite reports the
+ * missing chunk or it surfaces as an unhandled rejection. It does so at most once a minute, so a deploy that
+ * lacks a chunk never loops while a tab left open across deploys recovers from each one.
  * Every other failure is left alone.
  */
 
@@ -62,7 +62,7 @@ describe('stale build recovery', () => {
         preloadError(error);
 
         expect(window.location.reload).toHaveBeenCalledOnce();
-        expect(report).toHaveBeenCalledWith(error, 'ChunkLoadError — reloading for fresh assets');
+        expect(report).toHaveBeenCalledWith(error, 'ChunkLoadError: reloading for fresh assets');
         expect(sessionStorage.getItem(KEY)).toBe(String(NOW));
     });
 
@@ -90,7 +90,7 @@ describe('stale build recovery', () => {
         preloadError(error);
 
         expect(window.location.reload).not.toHaveBeenCalled();
-        expect(report).toHaveBeenCalledWith(error, 'ChunkLoadError — reload already attempted');
+        expect(report).toHaveBeenCalledWith(error, 'ChunkLoadError: reload already attempted');
         expect(sessionStorage.getItem(KEY)).toBe(String(NOW - 59_999));
     });
 
@@ -112,7 +112,7 @@ describe('stale build recovery', () => {
         preloadError(error);
 
         expect(window.location.reload).not.toHaveBeenCalled();
-        expect(report).toHaveBeenCalledWith(error, 'ChunkLoadError — reload already attempted');
+        expect(report).toHaveBeenCalledWith(error, 'ChunkLoadError: reload already attempted');
     });
 
     it('leaves every other failure alone', () => {
@@ -140,6 +140,6 @@ describe('stale build recovery', () => {
         const error = missingChunk();
         preloadError(error);
 
-        expect(consoleError).toHaveBeenCalledWith('ChunkLoadError — reloading for fresh assets', error);
+        expect(consoleError).toHaveBeenCalledWith('ChunkLoadError: reloading for fresh assets', error);
     });
 });

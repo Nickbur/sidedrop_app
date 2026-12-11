@@ -9,8 +9,8 @@ import { textFile } from '../test/fixtures';
 /**
  * The session ties one room together: signaling (fake WebSocket), the WebRTC
  * link (fake RTCPeerConnection) and the transfer engine. These tests play the
- * server and the other browser to walk the real flows — host and guest pairing,
- * a link failing and being rebuilt, the other device leaving — and check what
+ * server and the other browser to walk the real flows (host and guest pairing,
+ * a link failing and being rebuilt, the other device leaving) and check what
  * the screens get to see through `state`, `items` and `snapshot()`.
  */
 
@@ -52,6 +52,12 @@ function begin(intent: Parameters<Session['start']>[0]): Harness {
     };
 }
 
+/** The other browser introduces itself over the open channel, as the same one it was before. */
+function greet(dc: FakeDataChannel): void {
+    const own = dc.controls()[0] as { session: string };
+    dc.receive(encodeControl({ t: 'hello', v: 1, session: 'other-device', peer: own.session }));
+}
+
 /** A host whose guest has joined and whose data channel is open. */
 async function connectedHost(): Promise<Harness & { pc: FakeRTCPeerConnection; dc: FakeDataChannel }> {
     const h = begin({ mode: 'create' });
@@ -62,6 +68,7 @@ async function connectedHost(): Promise<Harness & { pc: FakeRTCPeerConnection; d
     h.ws.receive({ t: 'signal', data: { kind: 'answer', epoch: 1, sdp: { type: 'answer', sdp: 'a' } } });
     const dc = pc.channels[0]!;
     dc.open();
+    greet(dc);
     await flush();
     return { ...h, pc, dc };
 }
@@ -75,6 +82,7 @@ async function connectedGuest(): Promise<Harness & { pc: FakeRTCPeerConnection; 
     const pc = FakeRTCPeerConnection.last();
     const dc = pc.emitDataChannel();
     dc.open();
+    greet(dc);
     await flush();
     return { ...h, pc, dc };
 }
@@ -84,7 +92,7 @@ beforeEach(() => {
     installWebRtc();
 });
 
-describe('Session — hosting a room', () => {
+describe('Session: hosting a room', () => {
     it('connects to the signaling server and waits for the other device once the room exists', () => {
         const h = begin({ mode: 'create' });
         expect(h.ws.url).toBe('ws://api.test/v1/signaling/ws');
@@ -103,7 +111,7 @@ describe('Session — hosting a room', () => {
             sinkMode: 'memory',
             errorCode: null,
         });
-        expect(h.session.canSend).toBe(false);
+        expect(h.session.snapshot().peerConnected).toBe(false);
     });
 
     it('offers a connection over the room ICE servers when the other device joins', async () => {
@@ -123,8 +131,8 @@ describe('Session — hosting a room', () => {
 
         expect(h.pc.remoteDescription).toEqual({ type: 'answer', sdp: 'a' });
         expect(h.last()).toMatchObject({ status: 'connected', peerConnected: true });
-        expect(h.session.canSend).toBe(true);
-        expect(h.dc.controls()).toEqual([{ t: 'hello', v: 1 }]);
+        expect(h.session.snapshot().peerConnected).toBe(true);
+        expect(h.dc.controls()).toEqual([{ t: 'hello', v: 1, session: expect.any(String) }]);
     });
 
     it('relays ICE candidates both ways and drops those of another attempt', async () => {
@@ -177,7 +185,7 @@ describe('Session — hosting a room', () => {
     });
 });
 
-describe('Session — joining a room', () => {
+describe('Session: joining a room', () => {
     it('asks the host to (re)build the link and answers its offer', async () => {
         const h = begin({ mode: 'join', code: 'K7Q2XM' });
         expect(h.ws.messages()).toEqual([{ t: 'join', code: 'K7Q2XM' }]);
@@ -219,6 +227,23 @@ describe('Session — joining a room', () => {
         expect(FakeRTCPeerConnection.last().remoteDescription).toEqual({ type: 'offer', sdp: 'o3' });
     });
 
+    it('takes the next offer even when the connection it replaces never finishes negotiating', async () => {
+        const h = begin({ mode: 'join', room: 'r-1' });
+        h.ws.receive({ t: 'joined', ...ROOM, role: 'guest', peerPresent: true });
+        // A closed RTCPeerConnection may never settle what was pending on it.
+        const hang = vi
+            .spyOn(FakeRTCPeerConnection.prototype, 'setRemoteDescription')
+            .mockImplementation(() => new Promise<void>(() => {}));
+        h.ws.receive({ t: 'signal', data: { kind: 'offer', epoch: 1, sdp: { type: 'offer', sdp: 'o1' } } });
+        await flush();
+        hang.mockRestore();
+
+        h.ws.receive({ t: 'signal', data: { kind: 'offer', epoch: 2, sdp: { type: 'offer', sdp: 'o2' } } });
+        await flush();
+
+        expect(FakeRTCPeerConnection.last().remoteDescription).toEqual({ type: 'offer', sdp: 'o2' });
+    });
+
     it('takes a newer offer as a fresh link, keeping its connected status', async () => {
         const h = await connectedGuest();
 
@@ -231,7 +256,7 @@ describe('Session — joining a room', () => {
     });
 });
 
-describe('Session — losing and regaining the link', () => {
+describe('Session: losing and regaining the link', () => {
     it('pauses and rebuilds after the link fails (host)', async () => {
         vi.useFakeTimers();
         const h = await connectedHost();
@@ -250,6 +275,7 @@ describe('Session — losing and regaining the link', () => {
 
         h.ws.receive({ t: 'signal', data: { kind: 'answer', epoch: 2, sdp: { type: 'answer', sdp: 'a2' } } });
         next.channels[0]!.open();
+        greet(next.channels[0]!);
         await flush();
         expect(h.last().status).toBe('connected');
         expect(next.channels[0]!.controls().map((c) => c.t)).toEqual(['hello', 'batch', 'eof']);
@@ -302,7 +328,7 @@ describe('Session — losing and regaining the link', () => {
         expect(h.last()).toMatchObject({ status: 'waiting', peerConnected: false });
         expect(h.pc.closeCalls).toBe(1);
         expect(FakeRTCPeerConnection.instances).toHaveLength(1);
-        expect(h.session.canSend).toBe(false);
+        expect(h.session.snapshot().peerConnected).toBe(false);
     });
 
     it('does not chase a link whose device is no longer in the room', async () => {
@@ -419,8 +445,244 @@ describe('Session — losing and regaining the link', () => {
     });
 });
 
-describe('Session — a peer the browser refuses to set up', () => {
-    it('shows the error state instead of "Connecting…" forever (host)', async () => {
+const offer = (epoch: number) => ({
+    t: 'signal',
+    data: { kind: 'offer', epoch, sdp: { type: 'offer', sdp: `o${epoch}` } },
+});
+
+/** A guest connected to a host that has already rebuilt the link twice, so its offers are numbered 3. */
+async function guestOnThirdOffer(): Promise<Harness> {
+    const h = await connectedGuest();
+    h.ws.receive(offer(3));
+    await flush();
+    return h;
+}
+
+const remoteOfLast = () => FakeRTCPeerConnection.last().remoteDescription?.sdp;
+
+describe('Session: the room slots change hands', () => {
+    it('accepts a new host that numbers its offers from the start', async () => {
+        const h = await guestOnThirdOffer();
+
+        h.ws.receive({ t: 'peer-left' });
+        h.ws.receive({ t: 'peer-joined' });
+        h.ws.receive(offer(1));
+        await flush();
+
+        expect(remoteOfLast()).toBe('o1');
+    });
+
+    it('accepts it too when the "left" and "joined" notices were missed while offline', async () => {
+        vi.useFakeTimers();
+        const h = await guestOnThirdOffer();
+        FakeRTCPeerConnection.last().setState('failed');
+
+        h.ws.drop();
+        await vi.advanceTimersByTimeAsync(500);
+        const again = FakeWebSocket.last();
+        again.open();
+        again.receive({ t: 'joined', ...ROOM, role: 'guest', peerPresent: true });
+        again.receive(offer(1));
+        await flush();
+
+        expect(remoteOfLast()).toBe('o1');
+    });
+
+    it('offers from the start when the server hands it the host slot', async () => {
+        vi.useFakeTimers();
+        const h = await guestOnThirdOffer();
+        FakeRTCPeerConnection.last().setState('failed');
+
+        h.ws.drop();
+        await vi.advanceTimersByTimeAsync(500);
+        const again = FakeWebSocket.last();
+        again.open();
+        again.receive({ t: 'joined', ...ROOM, role: 'host', peerPresent: true });
+        await flush();
+
+        expect(h.session.snapshot().role).toBe('host');
+        expect(h.signals().at(-1)).toMatchObject({ kind: 'offer', epoch: 1 });
+    });
+
+    it('offers when it joins as the host of a room whose creator left', async () => {
+        const h = begin({ mode: 'join', code: 'K7Q2XM' });
+        h.ws.receive({ t: 'joined', ...ROOM, role: 'host', peerPresent: true });
+        await flush();
+
+        expect(FakeRTCPeerConnection.last().channels).toHaveLength(1);
+        expect(h.signals()).toEqual([{ kind: 'offer', epoch: 1, sdp: expect.anything() }]);
+    });
+});
+
+describe('Session: relay credentials older than 45 minutes', () => {
+    const FRESH = [{ urls: 'turn:turn.example:3478', username: 'u', credential: 'c' }];
+    const asked = (ws: FakeWebSocket): number => ws.messages().filter((m) => m.t === 'ice').length;
+
+    /** A host that has waited alone in its room for `minutes`, then the guest arrives. */
+    async function guestArrivesAfter(minutes: number): Promise<Harness> {
+        vi.useFakeTimers();
+        const h = begin({ mode: 'create' });
+        h.ws.receive({ t: 'created', ...ROOM });
+        await vi.advanceTimersByTimeAsync(minutes * 60_000);
+        h.ws.receive({ t: 'peer-joined' });
+        await flush();
+        return h;
+    }
+
+    it('are renewed before the next link is set up', async () => {
+        const h = await guestArrivesAfter(46);
+        expect(asked(h.ws)).toBe(1);
+        expect(FakeRTCPeerConnection.instances).toHaveLength(0);
+
+        h.ws.receive({ t: 'ice', iceServers: FRESH });
+        await flush();
+
+        expect(FakeRTCPeerConnection.last().config).toEqual({ iceServers: FRESH });
+        expect(h.signals().at(-1)).toMatchObject({ kind: 'offer' });
+    });
+
+    it('are used as they are while they are younger', async () => {
+        const h = await guestArrivesAfter(44);
+
+        expect(asked(h.ws)).toBe(0);
+        expect(FakeRTCPeerConnection.last().config).toEqual({ iceServers: ICE });
+    });
+
+    it('are kept when no renewal comes within 5 seconds', async () => {
+        await guestArrivesAfter(46);
+
+        await vi.advanceTimersByTimeAsync(5000);
+        await flush();
+
+        expect(FakeRTCPeerConnection.last().config).toEqual({ iceServers: ICE });
+    });
+
+    it('are kept, without an error, when the server does not know the request', async () => {
+        const h = await guestArrivesAfter(46);
+
+        h.ws.receive({ t: 'error', code: 'bad-request' });
+        await flush();
+
+        expect(FakeRTCPeerConnection.last().config).toEqual({ iceServers: ICE });
+        expect(h.last()).toMatchObject({ status: 'connecting', errorCode: null });
+    });
+
+    it('are renewed by the guest too, without losing the candidates that follow the offer', async () => {
+        vi.useFakeTimers();
+        const h = begin({ mode: 'join', room: 'r-1' });
+        h.ws.receive({ t: 'joined', ...ROOM, role: 'guest', peerPresent: false });
+        await vi.advanceTimersByTimeAsync(46 * 60_000);
+
+        h.ws.receive({ t: 'peer-joined' });
+        h.ws.receive(offer(1));
+        h.ws.receive({ t: 'signal', data: { kind: 'ice', epoch: 1, candidate: { candidate: 'early' } } });
+        await flush();
+        h.ws.receive({ t: 'ice', iceServers: FRESH });
+        await flush();
+
+        const pc = FakeRTCPeerConnection.last();
+        expect(pc.config).toEqual({ iceServers: FRESH });
+        expect(pc.candidates).toEqual([{ candidate: 'early' }]);
+    });
+
+    it.each([
+        ['the other device leaves', (h: Harness) => h.ws.receive({ t: 'peer-left' })],
+        ['the session is disposed', (h: Harness) => h.session.dispose()],
+    ])('set up no link when %s while they are being renewed', async (_case, interrupt) => {
+        const h = await guestArrivesAfter(46);
+
+        interrupt(h);
+        await vi.advanceTimersByTimeAsync(5000);
+        await flush();
+
+        expect(FakeRTCPeerConnection.instances).toHaveLength(0);
+    });
+
+    it.each([
+        ['the other device leaves', (h: Harness) => h.ws.receive({ t: 'peer-left' })],
+        ['the session is disposed', (h: Harness) => h.session.dispose()],
+    ])('answer no offer when %s while they are being renewed', async (_case, interrupt) => {
+        vi.useFakeTimers();
+        const h = begin({ mode: 'join', room: 'r-1' });
+        h.ws.receive({ t: 'joined', ...ROOM, role: 'guest', peerPresent: false });
+        await vi.advanceTimersByTimeAsync(46 * 60_000);
+        h.ws.receive(offer(1));
+        await flush();
+
+        interrupt(h);
+        await vi.advanceTimersByTimeAsync(5000);
+        await flush();
+
+        expect(FakeRTCPeerConnection.instances).toHaveLength(0);
+    });
+});
+
+describe('Session: the server refuses requests that come too fast', () => {
+    it('shows the rate-limited error while there is no link', () => {
+        const h = begin({ mode: 'join', code: 'K7Q2XM' });
+
+        h.ws.receive({ t: 'error', code: 'rate-limited' });
+
+        expect(h.last()).toMatchObject({ status: 'error', errorCode: 'rate-limited' });
+    });
+
+    it('records it but stays connected while the link works', async () => {
+        const h = await connectedHost();
+
+        h.ws.receive({ t: 'error', code: 'rate-limited' });
+
+        expect(h.last()).toMatchObject({ status: 'connected', errorCode: 'rate-limited', peerConnected: true });
+    });
+
+    it('forgets it once a link comes up', async () => {
+        const h = begin({ mode: 'create' });
+        h.ws.receive({ t: 'created', ...ROOM });
+        h.ws.receive({ t: 'peer-joined' });
+        await flush();
+        h.ws.receive({ t: 'error', code: 'rate-limited' });
+
+        FakeRTCPeerConnection.last().channels[0]!.open();
+
+        expect(h.last()).toMatchObject({ status: 'connected', errorCode: null });
+    });
+});
+
+describe('Session: finding the room empty after a reconnect', () => {
+    /** The signaling socket drops and comes back, and the server says nobody else is in the room. */
+    async function rejoinAlone(h: Harness): Promise<void> {
+        h.ws.drop();
+        await vi.advanceTimersByTimeAsync(500);
+        const again = FakeWebSocket.last();
+        again.open();
+        again.receive({ t: 'joined', ...ROOM, role: 'host', peerPresent: false });
+        await flush();
+    }
+
+    it('goes back to waiting when it was waiting alone', async () => {
+        vi.useFakeTimers();
+        const h = begin({ mode: 'create' });
+        h.ws.receive({ t: 'created', ...ROOM });
+
+        await rejoinAlone(h);
+
+        expect(h.last()).toMatchObject({ status: 'waiting', peerConnected: false });
+        expect(h.states.map((s) => s.status)).not.toContain('reconnecting');
+    });
+
+    it('waits for a new device when the other one left while it was away', async () => {
+        vi.useFakeTimers();
+        const h = await connectedHost();
+
+        await rejoinAlone(h);
+
+        expect(h.last()).toMatchObject({ status: 'waiting', peerConnected: false });
+        expect(h.pc.closeCalls).toBe(1);
+        expect(FakeRTCPeerConnection.instances).toHaveLength(1);
+    });
+});
+
+describe('Session: a peer the browser refuses to set up', () => {
+    it('shows the error state instead of "Connecting..." forever (host)', async () => {
         const h = begin({ mode: 'create' });
         h.ws.receive({ t: 'created', ...ROOM });
         vi.stubGlobal(
@@ -457,7 +719,7 @@ describe('Session — a peer the browser refuses to set up', () => {
     });
 });
 
-describe('Session — server errors', () => {
+describe('Session: server errors', () => {
     it('shows the error and keeps showing it while the socket reconnects', async () => {
         vi.useFakeTimers();
         const h = begin({ mode: 'join', code: 'NOPE00' });
@@ -478,7 +740,7 @@ describe('Session — server errors', () => {
     });
 });
 
-describe('Session — transfers', () => {
+describe('Session: transfers', () => {
     it('lists dropped files at once and streams their bytes once connected', async () => {
         const h = await connectedHost();
         const changes = vi.fn();
@@ -598,15 +860,30 @@ describe('Session — transfers', () => {
         channel.receive(encodeControl({ t: 'text', id: 't', name: 'text.txt', content: 'x' }));
         await flush();
 
+        // Stands in for a folder that takes the first file and then fails.
+        vi.mocked(saveAll).mockImplementationOnce(async (files, onSaved) => {
+            onSaved(files[0]!.id);
+            throw new Error('disk full');
+        });
+        await expect(h.session.saveAllReady()).rejects.toThrow('disk full');
+        expect(
+            h.session
+                .getItems()
+                .map((it) => it.status)
+                .slice(0, 3),
+        ).toEqual(['done', 'ready', 'ready']);
+        vi.mocked(saveAll).mockClear();
+        vi.mocked(saveAll).mockImplementation(async (files, onSaved) => files.forEach((f) => onSaved(f.id)));
+
         await h.session.saveAllReady();
 
-        // The empty file is ready too — and is saved along (as an empty file), not just marked saved.
-        expect(vi.mocked(saveAll).mock.calls[0]?.[0].map((f) => f.id)).toEqual(['a', 'b', 'empty']);
+        // The empty file is ready too, so it is written out (as an empty file) before it is marked saved.
+        expect(vi.mocked(saveAll).mock.calls[0]?.[0].map((f) => f.id)).toEqual(['b', 'empty']);
         expect(h.session.getItems().map((it) => [it.id, it.status])).toEqual([
             ['a', 'done'],
             ['b', 'done'],
             ['empty', 'done'],
-            ['later', 'active'],
+            ['later', 'queued'],
             ['t', 'completed'],
         ]);
     });
@@ -632,7 +909,7 @@ describe('Session — transfers', () => {
     });
 });
 
-describe('Session — dispose', () => {
+describe('Session: dispose', () => {
     it('leaves the room, closes the link and goes silent', async () => {
         const h = await connectedHost();
         const before = h.states.length;
