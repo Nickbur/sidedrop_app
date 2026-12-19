@@ -143,7 +143,7 @@ Sidedrop is a single-page app, and everything that touches your files runs in th
 
 ## Contributing
 
-Report bugs and ideas in [GitHub issues](https://github.com/Nickbur/sidedrop_app/issues). For a pull request, run `npm run build` first. `npm run fix` formats the code and applies lint fixes.
+Report bugs and ideas in [GitHub issues](https://github.com/Nickbur/sidedrop_app/issues), and security issues [privately](https://github.com/Nickbur/sidedrop_app/security/advisories/new): [SECURITY.md](SECURITY.md) says what happens then. For a pull request, run `npm run build` first. `npm run fix` formats the code and applies lint fixes.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`type(scope): subject`), and a hook checks them. A pre-commit hook rejects stray files, files over 2 MB and merge conflict markers, then runs ESLint and Prettier on what you staged. Contributions are accepted under the MIT license.
 
